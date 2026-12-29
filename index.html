@@ -3,19 +3,62 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#ffffff" />
+  <meta name="theme-color" content="#0b1c22" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>AI 出游管家 · 多人协同群聊</title>
+  <link rel="preconnect" href="https://fonts.loli.net" crossorigin />
+  <link href="https://fonts.loli.net/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Outfit:wght@500;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <symbol id="ico-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m14.8 9.2-1.6 5.2-5.2 1.6 1.6-5.2z"/></symbol>
+    <symbol id="ico-spark" viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="2.4"/></symbol>
+    <symbol id="ico-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="ico-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="ico-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="ico-megaphone" viewBox="0 0 24 24"><path d="m3 11 18-5v12L3 13v-2z"/><path d="M11.6 16.8A3 3 0 1 1 7 14.1"/></symbol>
+    <symbol id="ico-receipt" viewBox="0 0 24 24"><path d="M6 3h12v18l-2-1.2L14 21l-2-1.2L10 21l-2-1.2L6 21V3z"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+    <symbol id="ico-hotel" viewBox="0 0 24 24"><path d="M4 20V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14"/><path d="M16 10h2a2 2 0 0 1 2 2v8"/><path d="M8 8h2M8 12h2M8 16h2M3 20h18"/></symbol>
+    <symbol id="ico-pin" viewBox="0 0 24 24"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.2"/></symbol>
+    <symbol id="ico-wallet" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H19v14H5.5A2.5 2.5 0 0 1 3 16.5v-9z"/><path d="M16 12h5v4h-5a2 2 0 0 1 0-4z"/></symbol>
+    <symbol id="ico-clipboard" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5h6V7H9z"/><path d="M9 11h6M9 15h4"/></symbol>
+    <symbol id="ico-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.4 2 3.5 2 3.5-2 3.5-2"/><path d="M9 9.5h.01M15 9.5h.01"/></symbol>
+    <symbol id="ico-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4V8z"/><circle cx="12" cy="13.5" r="3.2"/></symbol>
+    <symbol id="ico-send" viewBox="0 0 24 24"><path d="m4 12 16-8-6 16-2.5-6.5L4 12z"/></symbol>
+    <symbol id="ico-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="ico-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></symbol>
+    <symbol id="ico-map" viewBox="0 0 24 24"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6z"/><path d="M9 4v14M15 6v14"/></symbol>
+    <symbol id="ico-currency" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 9h8M8 12h8M10 7l2 10 2-10"/></symbol>
+    <symbol id="ico-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="ico-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="ico-image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5.5-5.5L7 19"/></symbol>
+    <symbol id="ico-alert" viewBox="0 0 24 24"><path d="M12 3 2.8 20h18.4L12 3z"/><path d="M12 9v5M12 17h.01"/></symbol>
+    <symbol id="ico-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="ico-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.4"/><path d="M16 19a4.6 4.6 0 0 1 4.5-4"/></symbol>
+    <symbol id="ico-logout" viewBox="0 0 24 24"><path d="M10 7V5a2 2 0 0 1 2-2h7v18h-7a2 2 0 0 1-2-2v-2"/><path d="M15 12H3m0 0 3-3m-3 3 3 3"/></symbol>
+    <symbol id="ico-upload" viewBox="0 0 24 24"><path d="M12 16V5"/><path d="m8 8 4-4 4 4"/><path d="M4 19h16"/></symbol>
+    <symbol id="ico-external" viewBox="0 0 24 24"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></symbol>
+  </svg>
+
   <!-- 未进入出游团时的欢迎/受邀加入着陆页 -->
   <div id="gateView" class="gate-view">
+    <div class="gate-sky" aria-hidden="true">
+      <span class="gate-orb gate-orb-a"></span>
+      <span class="gate-orb gate-orb-b"></span>
+      <span class="gate-orb gate-orb-c"></span>
+    </div>
     <div class="gate-card">
-      <div class="gate-logo">✦</div>
+      <div class="gate-logo"><svg class="ico ico-logo" aria-hidden="true"><use href="#ico-compass"/></svg></div>
+      <p class="gate-kicker">GROUP TRIP CONCIERGE</p>
       <h1 class="gate-title">AI 出游管家</h1>
       <p class="gate-sub">群聊查攻略 · 对话自动记账 · 一键精确均摊结算</p>
+      <div class="gate-pills" aria-hidden="true">
+        <span>实时群聊</span>
+        <span>拍小票记账</span>
+        <span>行程导航</span>
+      </div>
 
       <!-- 受邀加入预览块（打开 ?join=XXXXXX 或查到邀请码后显示） -->
       <div id="gateInviteBox" class="gate-invite-box hidden">
@@ -71,22 +114,22 @@
     <aside id="leftSidebar" class="left-sidebar hidden">
       <div class="sidebar-head">
         <div class="brand-mini">
-          <span class="brand-icon">✦</span>
+          <span class="brand-icon"><svg class="ico" aria-hidden="true"><use href="#ico-compass"/></svg></span>
           <strong>AI 出游管家</strong>
         </div>
-        <button id="closeLeftBtn" class="icon-btn mobile-only" type="button" aria-label="关闭">×</button>
+        <button id="closeLeftBtn" class="icon-btn mobile-only" type="button" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
 
       <div class="sidebar-actions">
-        <button id="newTripBtn" class="btn btn-primary btn-block" type="button">+ 开启新出游团</button>
+        <button id="newTripBtn" class="btn btn-primary btn-block" type="button"><svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>开启新出游团</button>
       </div>
 
       <div class="sidebar-section-label">全部出游团</div>
       <div id="tripList" class="trip-list"></div>
 
       <div class="sidebar-foot">
-        <button id="openAiConfigBtn" class="btn btn-ghost btn-block btn-sm" type="button">⚙ 配置 AI 管家</button>
-        <button id="adminLogoutBtn" class="btn btn-ghost btn-block btn-sm danger-text" type="button">退出管理员</button>
+        <button id="openAiConfigBtn" class="btn btn-ghost btn-block btn-sm" type="button"><svg class="ico" aria-hidden="true"><use href="#ico-settings"/></svg>配置 AI 管家</button>
+        <button id="adminLogoutBtn" class="btn btn-ghost btn-block btn-sm danger-text" type="button"><svg class="ico" aria-hidden="true"><use href="#ico-logout"/></svg>退出管理员</button>
       </div>
     </aside>
 
@@ -95,11 +138,11 @@
       <!-- 聊天顶部栏 -->
       <header class="chat-header">
         <div class="chat-header-left">
-          <button id="openLeftBtn" class="icon-btn mobile-only admin-only hidden" type="button" title="出游团列表" aria-label="出游团列表">☰</button>
+          <button id="openLeftBtn" class="icon-btn mobile-only admin-only hidden" type="button" title="出游团列表" aria-label="出游团列表"><svg class="ico" aria-hidden="true"><use href="#ico-menu"/></svg></button>
           <div class="trip-heading">
             <div class="trip-title-row">
               <h2 id="currentTripTitle">未选择出游团</h2>
-              <span id="aiStatusDot" class="ai-pill" title="AI 管家状态">✨ AI 就绪</span>
+              <span id="aiStatusDot" class="ai-pill" title="AI 管家状态"><svg class="ico" aria-hidden="true"><use href="#ico-spark"/></svg>AI 就绪</span>
             </div>
             <div id="currentTripSub" class="trip-sub"></div>
           </div>
@@ -108,8 +151,8 @@
         <div class="chat-header-right">
           <button id="myProfileBtn" class="profile-trigger hidden" type="button" title="修改我的名字与头像" aria-label="修改我的名字与头像"></button>
           <button id="openAnnModalBtn" class="btn btn-ghost btn-sm hidden" type="button" title="设置置顶公告或集合倒计时">
-            <span class="desktop-label">📢 公告</span>
-            <span class="mobile-label">📢</span>
+            <span class="desktop-label"><svg class="ico" aria-hidden="true"><use href="#ico-megaphone"/></svg>公告</span>
+            <span class="mobile-label"><svg class="ico" aria-hidden="true"><use href="#ico-megaphone"/></svg></span>
           </button>
           <button id="copyInviteBtn" class="btn btn-primary btn-sm" type="button">
             <span class="desktop-label">邀请好友</span>
@@ -133,12 +176,12 @@
       <footer class="composer-wrap">
         <!-- 快捷指令胶囊 -->
         <div class="quick-prompts">
-          <button class="quick-chip quick-chip-receipt" type="button" data-quick="receipt">🧾 拍小票记账</button>
-          <button class="quick-chip" type="button" data-quick="hotel">🏨 查酒店比价</button>
-          <button class="quick-chip" type="button" data-quick="plan">📍 查路线攻略</button>
-          <button class="quick-chip" type="button" data-quick="expense">💰 帮我记一笔</button>
-          <button class="quick-chip" type="button" data-quick="settle">🧾 汇总结算</button>
-          <button class="quick-chip" type="button" data-quick="itinerary">📋 整理行程板</button>
+          <button class="quick-chip quick-chip-receipt" type="button" data-quick="receipt"><svg class="ico" aria-hidden="true"><use href="#ico-receipt"/></svg>拍小票记账</button>
+          <button class="quick-chip" type="button" data-quick="hotel"><svg class="ico" aria-hidden="true"><use href="#ico-hotel"/></svg>查酒店比价</button>
+          <button class="quick-chip" type="button" data-quick="plan"><svg class="ico" aria-hidden="true"><use href="#ico-pin"/></svg>查路线攻略</button>
+          <button class="quick-chip" type="button" data-quick="expense"><svg class="ico" aria-hidden="true"><use href="#ico-wallet"/></svg>帮我记一笔</button>
+          <button class="quick-chip" type="button" data-quick="settle"><svg class="ico" aria-hidden="true"><use href="#ico-clipboard"/></svg>汇总结算</button>
+          <button class="quick-chip" type="button" data-quick="itinerary"><svg class="ico" aria-hidden="true"><use href="#ico-map"/></svg>整理行程板</button>
         </div>
         <input id="receiptImageInput" type="file" accept="image/*" class="hidden" />
 
@@ -150,14 +193,14 @@
               <button class="ep-tab" type="button" data-ep-tab="emoji">常用 Emoji</button>
               <button class="ep-tab" type="button" data-ep-tab="custom">我的收藏</button>
             </div>
-            <button id="closeEmojiPickerBtn" class="icon-btn ep-close" type="button" aria-label="收起表情面板">×</button>
+            <button id="closeEmojiPickerBtn" class="icon-btn ep-close" type="button" aria-label="收起表情面板"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
           </div>
           <div id="epStickersPane" class="ep-pane"></div>
           <div id="epEmojiPane" class="ep-pane hidden"></div>
           <div id="epCustomPane" class="ep-pane hidden">
             <div class="ep-custom-bar">
               <label class="btn btn-primary btn-xs upload-label">
-                + 添加我的表情包（支持 GIF）
+                <svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>添加我的表情包（支持 GIF）
                 <input id="customStickerInput" type="file" accept="image/*" multiple class="hidden" />
               </label>
               <span class="pane-hint">点击表情直接发送</span>
@@ -176,7 +219,7 @@
             type="button"
             title="点亮后直接向 AI 出游管家提问（或输入 @AI 唤起）"
           >
-            <span class="spark">✦</span>
+            <span class="spark"><svg class="ico" aria-hidden="true"><use href="#ico-spark"/></svg></span>
             <span>问AI</span>
           </button>
 
@@ -186,10 +229,10 @@
             type="button"
             title="表情包与 Emoji"
             aria-label="表情包与 Emoji"
-          >😊</button>
+          ><svg class="ico" aria-hidden="true"><use href="#ico-smile"/></svg></button>
 
           <label class="img-pick-btn" title="发送图片 / 手机拍照（最多 4 张，电脑支持 Ctrl+V 粘贴截图）" aria-label="发送图片">
-            <span>📷</span>
+            <svg class="ico" aria-hidden="true"><use href="#ico-camera"/></svg>
             <input id="chatImageInput" type="file" accept="image/*" multiple class="hidden" />
           </label>
 
@@ -199,7 +242,7 @@
             placeholder="发消息给群友，直接粘贴美团/携程链接，或点左侧「问AI」/ 输入 @AI 唤起管家..."
           ></textarea>
 
-          <button id="sendBtn" class="btn btn-primary send-btn" type="submit">发送</button>
+          <button id="sendBtn" class="btn btn-primary send-btn" type="submit"><svg class="ico" aria-hidden="true"><use href="#ico-send"/></svg>发送</button>
         </form>
       </footer>
     </main>
@@ -222,7 +265,7 @@
             <span id="memberBadge" class="mini-badge">0</span>
           </button>
         </div>
-        <button id="closeBoardBtn" class="icon-btn" type="button" aria-label="收起看板">×</button>
+        <button id="closeBoardBtn" class="icon-btn" type="button" aria-label="收起看板"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
 
       <!-- Tab 1: 行程攻略 -->
@@ -230,8 +273,8 @@
         <div class="pane-toolbar">
           <span class="pane-hint">按天路线 · 支持打卡与一键导航</span>
           <div style="display:flex;gap:6px;align-items:center;">
-            <button id="addItineraryStopBtn" class="btn btn-primary btn-xs" type="button">+ 加一站</button>
-            <button id="copyItineraryBtn" class="btn btn-ghost btn-xs" type="button">复制</button>
+            <button id="addItineraryStopBtn" class="btn btn-primary btn-xs" type="button"><svg class="ico" aria-hidden="true"><use href="#ico-plus"/></svg>加一站</button>
+            <button id="copyItineraryBtn" class="btn btn-ghost btn-xs" type="button"><svg class="ico" aria-hidden="true"><use href="#ico-copy"/></svg>复制</button>
           </div>
         </div>
         <div id="itineraryContent" class="itinerary-md"></div>
@@ -250,8 +293,8 @@
         <!-- 境外游实时汇率速算小工具 -->
         <div class="fx-box">
           <button id="fxToggleBtn" class="fx-toggle-bar" type="button">
-            <span>💱 境外游实时汇率速算</span>
-            <span id="fxToggleArrow" class="pane-hint">展开 ▾</span>
+            <span><svg class="ico" aria-hidden="true"><use href="#ico-currency"/></svg>境外游实时汇率速算</span>
+            <span id="fxToggleArrow" class="pane-hint">展开<svg class="ico" aria-hidden="true"><use href="#ico-chevron"/></svg></span>
           </button>
           <div id="fxCalcBody" class="fx-calc-body hidden">
             <div class="fx-calc-row">
@@ -315,7 +358,7 @@
     <form id="adminLoginForm" method="dialog" class="modal-body">
       <div class="modal-head">
         <h3>管理员登录</h3>
-        <button id="adminLoginClose" class="icon-btn" type="button">×</button>
+        <button id="adminLoginClose" class="icon-btn" type="button" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <p class="modal-desc">仅管理员可以开启出游团项目并配置 AI 管家模型（DeepSeek 等）。</p>
       <div class="field">
@@ -334,7 +377,7 @@
     <form id="newTripForm" method="dialog" class="modal-body">
       <div class="modal-head">
         <h3>开启新出游团</h3>
-        <button id="newTripClose" class="icon-btn" type="button">×</button>
+        <button id="newTripClose" class="icon-btn" type="button" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="field">
         <label for="newTripNameInput">出游团名称</label>
@@ -355,8 +398,8 @@
   <dialog id="aiConfigModal" class="modal modal-lg">
     <form id="aiConfigForm" method="dialog" class="modal-body">
       <div class="modal-head">
-        <h3>⚙ 配置 AI 出游管家</h3>
-        <button id="aiConfigClose" class="icon-btn" type="button">×</button>
+        <h3><svg class="ico" aria-hidden="true"><use href="#ico-settings"/></svg>配置 AI 出游管家</h3>
+        <button id="aiConfigClose" class="icon-btn" type="button" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
 
       <div class="field">
@@ -441,7 +484,7 @@
     <form id="profileForm" method="dialog" class="modal-body">
       <div class="modal-head">
         <h3>修改名字与头像</h3>
-        <button id="profileClose" class="icon-btn" type="button">×</button>
+        <button id="profileClose" class="icon-btn" type="button" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
 
       <div class="profile-preview-box">
@@ -450,7 +493,7 @@
           <div id="profileNamePreview" class="profile-preview-name">我的名字</div>
           <div class="profile-upload-row">
             <label class="btn btn-primary btn-xs upload-label">
-              📷 上传照片
+              <svg class="ico" aria-hidden="true"><use href="#ico-camera"/></svg>上传照片
               <input id="profileAvatarFile" type="file" accept="image/*" class="hidden" />
             </label>
             <button id="profileResetAvatarBtn" class="btn btn-ghost btn-xs" type="button">用文字头像</button>
@@ -484,8 +527,8 @@
   <dialog id="announcementModal" class="modal">
     <form id="announcementForm" method="dialog" class="modal-body">
       <div class="modal-head">
-        <h3>📢 置顶公告 &amp; 集合倒计时</h3>
-        <button id="annModalClose" class="icon-btn" type="button">×</button>
+        <h3><svg class="ico" aria-hidden="true"><use href="#ico-megaphone"/></svg>置顶公告 &amp; 集合倒计时</h3>
+        <button id="annModalClose" class="icon-btn" type="button" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="field">
         <label for="annTextInput">公告 / 集合提醒内容</label>
@@ -515,8 +558,8 @@
   <dialog id="itineraryStopModal" class="modal">
     <form id="itineraryStopForm" method="dialog" class="modal-body">
       <div class="modal-head">
-        <h3 id="itStopModalTitle">添加行程站点</h3>
-        <button id="itStopClose" class="icon-btn" type="button">×</button>
+        <h3 id="itStopModalTitle"><svg class="ico" aria-hidden="true"><use href="#ico-pin"/></svg>添加行程站点</h3>
+        <button id="itStopClose" class="icon-btn" type="button" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="grid-2">
         <div class="field">
@@ -563,8 +606,8 @@
   <!-- 全屏看图灯箱 -->
   <div id="imageLightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="查看大图">
     <div class="lightbox-bar">
-      <a id="lightboxOriginLink" class="lightbox-btn" href="#" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
-      <button id="lightboxCloseBtn" class="lightbox-btn" type="button" aria-label="关闭">×</button>
+      <a id="lightboxOriginLink" class="lightbox-btn" href="#" target="_blank" rel="noopener noreferrer">查看原图<svg class="ico" aria-hidden="true"><use href="#ico-external"/></svg></a>
+      <button id="lightboxCloseBtn" class="lightbox-btn" type="button" aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
     </div>
     <img id="lightboxImg" class="lightbox-img" src="" alt="聊天图片" referrerpolicy="no-referrer" />
   </div>

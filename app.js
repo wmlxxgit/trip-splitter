@@ -32,6 +32,11 @@
   ];
 
   // ---------- 基础工具 ----------
+  const icon = (name, extraClass = '') =>
+    `<svg class="ico${extraClass ? ` ${extraClass}` : ''}" aria-hidden="true"><use href="#ico-${name}"></use></svg>`;
+  const foldLabel = (collapsed) =>
+    collapsed ? `展开${icon('chevron')}` : `收起${icon('chevron', 'ico-up')}`;
+
   const escapeHtml = (str) =>
     String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -210,14 +215,14 @@
     text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => {
       const safe = sanitizeHttpUrl(url.replace(/&amp;/g, '&'));
       if (!safe) return label;
-      return `<a class="inline-link" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`;
+      return `<a class="inline-link" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${label}${icon('external')}</a>`;
     });
     // 裸链接自动可点击（跳过已在 href="" 里的）
     text = text.replace(/(^|[^"'>])(https?:\/\/[^\s"'<>，。！？、；：（）【】《》\u4e00-\u9fa5]+)/gi, (m, prefix, url) => {
       const safe = sanitizeHttpUrl(url.replace(/&amp;/g, '&'));
       if (!safe) return m;
       const plat = detectPlatformLabel(safe);
-      return `${prefix}<a class="inline-link" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(plat)}链接 ↗</a>`;
+      return `${prefix}<a class="inline-link" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(plat)}链接${icon('external')}</a>`;
     });
     text = text.replace(/`([^`]+)`/g, '<code>$1</code>');
     text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
@@ -676,7 +681,7 @@
       el.leftSidebar.classList.remove('hidden');
       el.openLeftBtn.classList.remove('hidden');
       el.openAnnModalBtn.classList.remove('hidden');
-      el.headerAdminBtn.textContent = mobile ? '⚙' : '⚙ AI配置';
+      el.headerAdminBtn.innerHTML = mobile ? icon('settings') : `${icon('settings')}<span>AI配置</span>`;
       el.headerAdminBtn.title = '配置 AI 管家';
     } else {
       el.leftSidebar.classList.add('hidden');
@@ -756,7 +761,7 @@
               <div class="trip-nav-name">${escapeHtml(t.name)}</div>
               <div class="trip-nav-meta">码 ${escapeHtml(t.inviteCode)} · ${t.members.length}人 · ${t.expenses.length}笔</div>
             </div>
-            <button class="trip-nav-del" type="button" data-del-trip="${escapeHtml(t.id)}" title="删除出游团">×</button>
+            <button class="trip-nav-del" type="button" data-del-trip="${escapeHtml(t.id)}" title="删除出游团">${icon('close')}</button>
           </div>`;
       })
       .join('');
@@ -815,10 +820,10 @@
 
     const mobile = isMobileViewport();
     if (aiReady) {
-      el.aiStatusDot.textContent = mobile ? '✦ AI' : `✦ ${botName} 在线`;
+      el.aiStatusDot.innerHTML = `${icon('spark')}<span>${mobile ? 'AI' : `${escapeHtml(botName)} 在线`}</span>`;
       el.aiStatusDot.classList.remove('unconfigured');
     } else {
-      el.aiStatusDot.textContent = mobile ? '⚠ 未配' : '⚠ AI 未配置';
+      el.aiStatusDot.innerHTML = `${icon('alert')}<span>${mobile ? '未配' : 'AI 未配置'}</span>`;
       el.aiStatusDot.classList.add('unconfigured');
     }
   }
@@ -833,17 +838,17 @@
         const exp = card.expense;
         const urls = extractAllUrls(exp.link);
         const linkBtn = urls[0]
-          ? `<a class="link-pill-btn" href="${escapeHtml(urls[0])}" target="_blank" rel="noopener noreferrer">打开${escapeHtml(detectPlatformLabel(urls[0]))}链接 ↗</a>`
+          ? `<a class="link-pill-btn" href="${escapeHtml(urls[0])}" target="_blank" rel="noopener noreferrer">打开${escapeHtml(detectPlatformLabel(urls[0]))}链接${icon('external')}</a>`
           : '';
         const fxBadge = formatForeignBadge(exp);
         return `
           <div class="action-card action-card-exp">
             <div class="action-card-head">
-              <span class="action-card-tag">✓ 已自动记账 · ${escapeHtml(exp.category || '其他')}</span>
+              <span class="action-card-tag">${icon('check')}已自动记账 · ${escapeHtml(exp.category || '其他')}</span>
               <span class="action-card-amount">${formatYuan(exp.amountCents)}</span>
             </div>
             <div class="action-card-title">${escapeHtml(exp.title)}</div>
-            ${fxBadge ? `<div style="margin-bottom:6px;"><span class="fx-orig-tag">💱 ${escapeHtml(fxBadge)}</span></div>` : ''}
+            ${fxBadge ? `<div style="margin-bottom:6px;"><span class="fx-orig-tag">${icon('currency')}${escapeHtml(fxBadge)}</span></div>` : ''}
             <div class="action-card-meta">
               <span>付款人：<strong>${escapeHtml(card.payerName || '')}</strong></span>
               <span>分摊：${escapeHtml((card.participantNames || []).join('、'))}</span>
@@ -874,7 +879,7 @@
         return `
           <div class="action-card action-card-settle">
             <div class="action-card-head">
-              <span class="action-card-tag" style="background:#eff6ff;color:#2563eb;">🧾 实时精确结算单</span>
+              <span class="action-card-tag" style="background:#eff6ff;color:#2563eb;">${icon('clipboard')}实时精确结算单</span>
               <span class="action-card-amount">${formatYuan(s.totalCents)}</span>
             </div>
             <div class="action-card-meta" style="margin-bottom:8px;">
@@ -893,12 +898,12 @@
       if (card.type === 'itinerary') {
         const summaryText =
           card.dayCount > 0
-            ? `📋 已更新行程板（${card.dayCount} 天 · ${card.stopCount || 0} 站含导航）`
-            : '📋 已同步更新「行程攻略板」';
+            ? `已更新行程板（${card.dayCount} 天 · ${card.stopCount || 0} 站含导航）`
+            : '已同步更新「行程攻略板」';
         return `
           <div class="action-card" style="border-left:4px solid #7c3aed;">
             <div class="action-card-head" style="margin-bottom:0;">
-              <span style="font-size:13px;font-weight:700;color:#6d28d9;">${escapeHtml(summaryText)}</span>
+              <span style="font-size:13px;font-weight:700;color:#6d28d9;display:inline-flex;align-items:center;gap:6px;">${icon('map')}${escapeHtml(summaryText)}</span>
               <button class="btn btn-ghost btn-xs" type="button" data-open-itinerary-tab="1">立即查看</button>
             </div>
           </div>`;
@@ -921,12 +926,12 @@
               .map((lk) => {
                 const safe = sanitizeHttpUrl(lk.url);
                 if (!safe) return '';
-                return `<a class="compare-btn ${platClass(lk.platform)}" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lk.platform)}比价 ↗</a>`;
+                return `<a class="compare-btn ${platClass(lk.platform)}" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lk.platform)}比价${icon('external')}</a>`;
               })
               .join('');
             const srcSafe = sanitizeHttpUrl(h.sourceUrl);
             const srcBtn = srcSafe
-              ? `<a class="compare-btn plat-source" href="${escapeHtml(srcSafe)}" target="_blank" rel="noopener noreferrer">参考来源 ↗</a>`
+              ? `<a class="compare-btn plat-source" href="${escapeHtml(srcSafe)}" target="_blank" rel="noopener noreferrer">参考来源${icon('external')}</a>`
               : '';
             const metaLine = [h.rating, h.highlights].filter(Boolean).join(' ｜ ');
             return `
@@ -944,7 +949,7 @@
         return `
           <div class="action-card action-card-hotel">
             <div class="action-card-head" style="margin-bottom:2px;">
-              <span class="action-card-tag" style="background:#fef3c7;color:#b45309;">🏨 联网酒店比价 · ${escapeHtml(card.destination || '')}${escapeHtml(dateNote)}</span>
+              <span class="action-card-tag" style="background:#fef3c7;color:#b45309;">${icon('hotel')}联网酒店比价 · ${escapeHtml(card.destination || '')}${escapeHtml(dateNote)}</span>
             </div>
             <div class="hotel-list">${itemsHtml}</div>
             <div class="hotel-disclaimer">提示：各平台实时房态与会员券价动态波动，点击上方按钮可一键直达美团/携程/去哪儿核对当下实价。</div>
@@ -975,7 +980,7 @@
         return `
           <div class="action-card action-card-gallery">
             <div class="action-card-head" style="margin-bottom:2px;">
-              <span class="action-card-tag" style="background:#f5f3ff;color:#6d28d9;">🖼 实景参考配图${card.topic ? ' · ' + escapeHtml(card.topic) : ''}</span>
+              <span class="action-card-tag" style="background:#f5f3ff;color:#6d28d9;">${icon('image')}实景参考配图${card.topic ? ' · ' + escapeHtml(card.topic) : ''}</span>
               <span class="pane-hint">点击放大</span>
             </div>
             <div class="gallery-grid">${itemsHtml}</div>
@@ -1004,11 +1009,11 @@
     if (cards.length === 0) return '';
     const labels = [];
     cards.forEach((c) => {
-      if (c.type === 'expense') labels.push('✓ 自动记账');
-      else if (c.type === 'settlement') labels.push('🧾 结算单');
-      else if (c.type === 'itinerary') labels.push('📋 行程攻略');
-      else if (c.type === 'hotels') labels.push('🏨 酒店比价');
-      else if (c.type === 'gallery') labels.push('🖼 实景配图');
+      if (c.type === 'expense') labels.push('自动记账');
+      else if (c.type === 'settlement') labels.push('结算单');
+      else if (c.type === 'itinerary') labels.push('行程攻略');
+      else if (c.type === 'hotels') labels.push('酒店比价');
+      else if (c.type === 'gallery') labels.push('实景配图');
     });
     const unique = [...new Set(labels)];
     if (unique.length === 0) return '';
@@ -1066,7 +1071,7 @@
     const displayAvatar = liveMember ? liveMember.avatar : msg.senderAvatar || '';
 
     const avatarHtml = isAi
-      ? `<div class="avatar avatar-ai">✦</div>`
+      ? `<div class="avatar avatar-ai">${icon('compass')}</div>`
       : renderAvatarHtml(displayName, displayColor, displayAvatar);
 
     const urls = !isAi ? extractAllUrls(msg.content) : [];
@@ -1076,7 +1081,7 @@
             ${urls
               .map(
                 (u) =>
-                  `<a class="link-pill-btn" href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer">打开${escapeHtml(detectPlatformLabel(u))}链接 ↗</a>`
+                  `<a class="link-pill-btn" href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer">打开${escapeHtml(detectPlatformLabel(u))}链接${icon('external')}</a>`
               )
               .join('')}
             <button class="link-pill-copy" type="button" data-copy-raw="${escapeHtml(msg.content)}">复制文案</button>
@@ -1099,7 +1104,7 @@
               .join('')}
           </div>
           <div class="msg-receipt-bar">
-            <button class="receipt-ocr-btn" type="button" data-ocr-receipt-imgs="${escapeHtml(JSON.stringify(msgImages))}">🧾 AI识票记账</button>
+            <button class="receipt-ocr-btn" type="button" data-ocr-receipt-imgs="${escapeHtml(JSON.stringify(msgImages))}">${icon('receipt')}AI识票记账</button>
           </div>`
         : '';
 
@@ -1140,7 +1145,7 @@
       const aiRemainSec = Math.max(1, Math.ceil((AI_AUTO_COLLAPSE_MS - elapsed) / 1000));
       aiMetaCtrlHtml = `
         ${showAutoHint ? `<span class="ai-fold-hint">${aiRemainSec}s后折叠</span>` : ''}
-        <button class="ai-toggle-fold-btn" type="button" data-toggle-ai-fold="${escapeHtml(msg.id)}">${aiCollapsed ? '展开 ▾' : '收起 ▴'}</button>
+        <button class="ai-toggle-fold-btn" type="button" data-toggle-ai-fold="${escapeHtml(msg.id)}">${foldLabel(aiCollapsed)}</button>
         ${isAdmin ? `<button class="ai-delete-btn" type="button" data-delete-ai-msg="${escapeHtml(msg.id)}" title="管理员删除此条 AI 回复">删除</button>` : ''}
       `;
 
@@ -1150,7 +1155,7 @@
             <div class="ai-collapsed-preview">${escapeHtml(buildAiPreviewText(msg.content))}</div>
             ${buildAiCardTagsHtml(msg.meta)}
           </div>
-          <span class="ai-collapsed-cta">展开 ▾</span>
+          <span class="ai-collapsed-cta">${foldLabel(true)}</span>
         </div>
         <div class="ai-full-wrap">
           <div class="msg-bubble">${bubbleContentHtml}</div>
@@ -1189,7 +1194,7 @@
     }
     row.classList.toggle('ai-collapsed', collapsed);
     const btn = row.querySelector('[data-toggle-ai-fold]');
-    if (btn) btn.textContent = collapsed ? '展开 ▾' : '收起 ▴';
+    if (btn) btn.innerHTML = foldLabel(collapsed);
     const hint = row.querySelector('.ai-fold-hint');
     if (hint && (collapsed || isManual)) hint.remove();
   }
@@ -1259,7 +1264,7 @@
     if (cdEl) {
       const targetMs = Number(cdEl.dataset.annTarget || 0);
       if (targetMs > 0) {
-        cdEl.textContent = `⏱ ${formatCountdownText(targetMs)}`;
+        cdEl.innerHTML = `${icon('clock')}<span>${escapeHtml(formatCountdownText(targetMs))}</span>`;
         cdEl.classList.toggle('arrived', targetMs <= now);
       }
     }
@@ -1279,7 +1284,7 @@
     streamingMap.clear();
     if (currentMessages.length === 0) {
       el.messageFeed.innerHTML =
-        '<div class="msg-system">开始在群里讨论目的地、粘贴美团/携程链接，或点下方「✦ 问AI」唤起出游管家吧！</div>';
+        '<div class="msg-system">开始在群里讨论目的地、粘贴美团/携程链接，或点下方「问AI」唤起出游管家吧！</div>';
       return;
     }
     const frag = document.createDocumentFragment();
@@ -1337,7 +1342,7 @@
         row.className = 'msg-row ai-msg';
         row.dataset.tempId = tempId;
         row.innerHTML = `
-          <div class="avatar avatar-ai">✦</div>
+          <div class="avatar avatar-ai">${icon('compass')}</div>
           <div class="msg-body">
             <div class="msg-meta">
               <span class="msg-sender">${escapeHtml(bn || botName)}</span>
@@ -1479,15 +1484,15 @@
         })
       : '';
     const locHtml = ann.location
-      ? `<a class="ann-nav-link" href="${escapeHtml(buildAmapUrl(ann.location))}" target="_blank" rel="noopener noreferrer">📍 ${escapeHtml(ann.location)}（导航 ↗）</a>`
+      ? `<a class="ann-nav-link" href="${escapeHtml(buildAmapUrl(ann.location))}" target="_blank" rel="noopener noreferrer">${icon('pin')}${escapeHtml(ann.location)}（导航）</a>`
       : '';
     const cdHtml = hasTarget
-      ? `<span class="ann-countdown ${isArrived ? 'arrived' : ''}" data-ann-target="${Number(ann.targetTime)}">⏱ ${escapeHtml(formatCountdownText(ann.targetTime))}</span><span>集合时间：${escapeHtml(targetStr)}</span>`
+      ? `<span class="ann-countdown ${isArrived ? 'arrived' : ''}" data-ann-target="${Number(ann.targetTime)}">${icon('clock')}<span>${escapeHtml(formatCountdownText(ann.targetTime))}</span></span><span>集合时间：${escapeHtml(targetStr)}</span>`
       : '';
 
     el.announcementBar.innerHTML = `
       <div class="ann-left">
-        <span class="ann-icon">📢</span>
+        <span class="ann-icon">${icon('megaphone')}</span>
         <div class="ann-content">
           <div class="ann-text">${escapeHtml(ann.text)}</div>
           ${cdHtml || locHtml ? `<div class="ann-meta">${cdHtml}${locHtml}</div>` : ''}
@@ -1558,8 +1563,8 @@
                           ${it.note ? `<div class="it-stop-note">${escapeHtml(it.note)}</div>` : ''}
                           <div class="it-stop-foot">
                             <div class="it-nav-group">
-                              <a class="it-nav-btn it-nav-amap" href="${escapeHtml(buildAmapUrl(navPlace))}" target="_blank" rel="noopener noreferrer">🧭 高德导航 ↗</a>
-                              <a class="it-nav-btn it-nav-baidu" href="${escapeHtml(buildBaiduMapUrl(navPlace))}" target="_blank" rel="noopener noreferrer">🗺 百度地图 ↗</a>
+                              <a class="it-nav-btn it-nav-amap" href="${escapeHtml(buildAmapUrl(navPlace))}" target="_blank" rel="noopener noreferrer">${icon('compass')}高德导航</a>
+                              <a class="it-nav-btn it-nav-baidu" href="${escapeHtml(buildBaiduMapUrl(navPlace))}" target="_blank" rel="noopener noreferrer">${icon('map')}百度地图</a>
                             </div>
                             <button class="it-edit-btn" type="button" data-edit-stop="1" data-day-id="${escapeHtml(d.id)}" data-stop-id="${escapeHtml(it.id)}">编辑</button>
                           </div>
@@ -1596,7 +1601,7 @@
         </div>`;
     } else {
       el.itineraryContent.innerHTML =
-        '<div class="empty-pane">还没有沉淀行程攻略。<br/>点右上角「+ 加一站」手动添加，或在群里点「📍 查路线攻略」「📋 整理行程板」，AI 会自动生成按天时间轴与高德/百度一键导航卡片。</div>';
+        '<div class="empty-pane">还没有沉淀行程攻略。<br/>点右上角「加一站」手动添加，或在群里点「查路线攻略」「整理行程板」，AI 会自动生成按天时间轴与高德/百度一键导航卡片。</div>';
     }
   }
 
@@ -1679,7 +1684,7 @@
           const payer = memberById.get(e.payerId);
           const urls = extractAllUrls(e.link);
           const linkHtml = urls[0]
-            ? `<a class="inline-link" style="font-size:12px;" href="${escapeHtml(urls[0])}" target="_blank" rel="noopener noreferrer">打开${escapeHtml(detectPlatformLabel(urls[0]))}链接 ↗</a>`
+            ? `<a class="inline-link" style="font-size:12px;" href="${escapeHtml(urls[0])}" target="_blank" rel="noopener noreferrer">打开${escapeHtml(detectPlatformLabel(urls[0]))}链接${icon('external')}</a>`
             : '';
           const fxBadge = formatForeignBadge(e);
           return `
@@ -1688,7 +1693,7 @@
                 <strong>${escapeHtml(e.title)}</strong>
                 <strong>${formatYuan(e.amountCents)}</strong>
               </div>
-              ${fxBadge ? `<div><span class="fx-orig-tag">💱 ${escapeHtml(fxBadge)}</span></div>` : ''}
+              ${fxBadge ? `<div><span class="fx-orig-tag">${icon('currency')}${escapeHtml(fxBadge)}</span></div>` : ''}
               <div class="mini-card-row" style="margin-top:4px;">
                 <span class="pane-hint">${escapeHtml(payer ? payer.name : '未知')} 付款 · ${escapeHtml(e.category)} · ${escapeHtml(e.date || '')}</span>
                 <button class="link-btn danger-text" type="button" data-undo-expense="${escapeHtml(e.id)}">撤回</button>
@@ -1857,7 +1862,7 @@
     } else {
       el.chatInput.placeholder = mobile
         ? '发消息、贴美团链接，或点左侧问AI...'
-        : '发消息给群友，直接粘贴美团/携程链接，或点左侧「✦ 问AI」/ 输入 @AI 唤起管家...';
+        : '发消息给群友，直接粘贴美团/携程链接，或点左侧「问AI」/ 输入 @AI 唤起管家...';
     }
   }
 
@@ -1876,11 +1881,11 @@
           (item) => `
           <div class="pending-img-item ${item.uploading ? 'uploading' : ''}">
             <img src="${escapeHtml(item.previewUrl)}" alt="待发送图片" />
-            <button class="pending-img-rm" type="button" data-rm-pending-img="${escapeHtml(item.id)}" aria-label="移除">×</button>
+            <button class="pending-img-rm" type="button" data-rm-pending-img="${escapeHtml(item.id)}" aria-label="移除">${icon('close')}</button>
           </div>`
         )
         .join('') +
-      `<button class="pending-receipt-btn" type="button" data-send-pending-receipt="1" ${anyUploading ? 'disabled' : ''}>🧾 识票记账发送</button>`;
+      `<button class="pending-receipt-btn" type="button" data-send-pending-receipt="1" ${anyUploading ? 'disabled' : ''}>${icon('receipt')}识票记账发送</button>`;
   }
 
   async function handleSelectedImages(fileList) {
@@ -1953,7 +1958,7 @@
   function renderCustomStickersGrid() {
     if (customStickers.length === 0) {
       el.epCustomGrid.innerHTML =
-        '<div class="empty-pane" style="grid-column:1/-1;padding:22px 12px;">还没有收藏自定义表情包，点上方「+ 添加我的表情包」上传手机里的 GIF 或表情图吧！</div>';
+        '<div class="empty-pane" style="grid-column:1/-1;padding:22px 12px;">还没有收藏自定义表情包，点上方「添加我的表情包」上传手机里的 GIF 或表情图吧！</div>';
       return;
     }
     el.epCustomGrid.innerHTML = customStickers
@@ -1961,7 +1966,7 @@
         (url, idx) => `
         <div class="ep-custom-item" data-send-custom-sticker="${escapeHtml(url)}">
           <img src="${escapeHtml(url)}" alt="自定义表情" loading="lazy" />
-          <button type="button" class="ep-custom-del" data-del-custom-sticker="${idx}" aria-label="删除收藏">×</button>
+          <button type="button" class="ep-custom-del" data-del-custom-sticker="${idx}" aria-label="删除收藏">${icon('close')}</button>
         </div>`
       )
       .join('');
@@ -2256,7 +2261,7 @@
           else {
             closeStream();
             renderHeader();
-            el.messageFeed.innerHTML = '<div class="msg-system">点击左上角「+ 开启新出游团」创建一个新项目</div>';
+            el.messageFeed.innerHTML = '<div class="msg-system">点击左上角「开启新出游团」创建一个新项目</div>';
           }
         }
         showToast('已删除出游团');
@@ -2403,14 +2408,14 @@
       });
       if (res.count > 0) {
         el.aiTestResult.classList.add('ok');
-        el.aiTestResult.textContent = `✓ 联网搜索正常（${res.provider}，${res.latencyMs}ms，抓取到 ${res.count} 条结果）｜示例：${res.sampleTitle}`;
+        el.aiTestResult.innerHTML = `${icon('check')}<span>联网搜索正常（${escapeHtml(res.provider)}，${res.latencyMs}ms，抓取到 ${res.count} 条结果）｜示例：${escapeHtml(res.sampleTitle)}</span>`;
       } else {
         el.aiTestResult.classList.add('err');
-        el.aiTestResult.textContent = `⚠ 联网返回 0 条结果：${res.message || '请检查搜索源配置或服务器外网连通性'}`;
+        el.aiTestResult.innerHTML = `${icon('alert')}<span>联网返回 0 条结果：${escapeHtml(res.message || '请检查搜索源配置或服务器外网连通性')}</span>`;
       }
     } catch (err) {
       el.aiTestResult.classList.add('err');
-      el.aiTestResult.textContent = `✕ ${err.message || '联网测试失败'}`;
+      el.aiTestResult.innerHTML = `${icon('close')}<span>${escapeHtml(err.message || '联网测试失败')}</span>`;
     } finally {
       el.testSearchBtn.disabled = false;
     }
@@ -2433,10 +2438,10 @@
         })
       });
       el.aiTestResult.classList.add('ok');
-      el.aiTestResult.textContent = `✓ 连接成功！耗时 ${res.latencyMs}ms｜模型：${res.model}｜回复：${res.reply}`;
+      el.aiTestResult.innerHTML = `${icon('check')}<span>连接成功！耗时 ${res.latencyMs}ms｜模型：${escapeHtml(res.model)}｜回复：${escapeHtml(res.reply)}</span>`;
     } catch (err) {
       el.aiTestResult.classList.add('err');
-      el.aiTestResult.textContent = `✕ ${err.message || '连接失败'}`;
+      el.aiTestResult.innerHTML = `${icon('close')}<span>${escapeHtml(err.message || '连接失败')}</span>`;
     } finally {
       el.testAiBtn.disabled = false;
     }
@@ -2527,7 +2532,7 @@
       const it = d && Array.isArray(d.items) ? d.items.find((x) => x.id === itemId) : null;
       if (d && it) {
         editingStopCtx = { dayId: d.id, itemId: it.id };
-        el.itStopModalTitle.textContent = '编辑行程站点';
+        el.itStopModalTitle.innerHTML = `${icon('pin')}编辑行程站点`;
         el.itStopDayNum.value = String(d.day || 1);
         el.itStopDayTitle.value = d.title || '';
         el.itStopTime.value = it.time || '';
@@ -2540,7 +2545,7 @@
         return;
       }
     }
-    el.itStopModalTitle.textContent = '添加行程站点';
+    el.itStopModalTitle.innerHTML = `${icon('pin')}添加行程站点`;
     const defaultDay =
       activeItineraryDayFilter !== 'all'
         ? Number(activeItineraryDayFilter) || 1
@@ -2727,7 +2732,7 @@
   // 汇率速算小工具事件
   el.fxToggleBtn.addEventListener('click', () => {
     const isHidden = el.fxCalcBody.classList.toggle('hidden');
-    el.fxToggleArrow.textContent = isHidden ? '展开 ▾' : '收起 ▴';
+    el.fxToggleArrow.innerHTML = foldLabel(isHidden);
     if (!isHidden) loadFxRates();
   });
   el.fxAmountInput.addEventListener('input', updateFxCalc);
@@ -3229,7 +3234,7 @@
         showWorkspace();
         renderHeader();
         el.messageFeed.innerHTML =
-          '<div class="msg-system">欢迎管理员！点击左侧「+ 开启新出游团」创建你的第一个项目，并在左下角「⚙ 配置 AI 管家」填入 DeepSeek 等 API Key。</div>';
+          '<div class="msg-system">欢迎管理员！点击左侧「开启新出游团」创建你的第一个项目，并在左下角「配置 AI 管家」填入 DeepSeek 等 API Key。</div>';
       }
       return;
     }

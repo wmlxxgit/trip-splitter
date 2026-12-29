@@ -1445,7 +1445,7 @@ async function handleAiReply(tripId, triggerMessage) {
         senderName: botName,
         senderColor: '#7c3aed',
         content:
-          'AI 管家尚未配置 API Key。请管理员点击右上角「**⚙ 配置 AI 管家**」，选择 DeepSeek 或其他模型并填入 API Key 后即可启用！'
+          'AI 管家尚未配置 API Key。请管理员点击右上角「**配置 AI 管家**」，选择 DeepSeek 或其他模型并填入 API Key 后即可启用！'
       });
       sse.broadcast(tripId, 'message', notice);
       return;

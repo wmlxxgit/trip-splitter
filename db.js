@@ -520,7 +520,7 @@ async function createTrip({ name, creatorName = '管理员', creatorColor = '', 
       [
         uid(),
         tripId,
-        `「${cleanName}」出游团已开启！点击右上角复制邀请链接发给同行伙伴；在下方点亮「✨ 问AI」或输入 @AI 即可随时唤起 AI 出游管家帮你查攻略、记账与结算。`,
+        `「${cleanName}」出游团已开启！点击右上角复制邀请链接发给同行伙伴；在下方点亮「问AI」或输入 @AI 即可随时唤起 AI 出游管家帮你查攻略、记账与结算。`,
         now
       ]
     );
@@ -1088,8 +1088,8 @@ function itineraryDaysToMarkdown(days) {
         const parts = [];
         if (it.time) parts.push(`**${it.time}**`);
         parts.push(it.title);
-        if (it.location && it.location !== it.title) parts.push(`📍${it.location}`);
-        if (it.cost) parts.push(`💰${it.cost}`);
+        if (it.location && it.location !== it.title) parts.push(`地点 ${it.location}`);
+        if (it.cost) parts.push(`费用 ${it.cost}`);
         if (it.note) parts.push(`（${it.note}）`);
         return `- ${it.done ? '[x]' : '[ ]'} ${parts.join(' ')}`;
       });
