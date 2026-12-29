@@ -664,15 +664,33 @@
   }
 
   // 同步手机端真实可视高度（兼容 iOS Safari / 微信浏览器软键盘弹起）
+  let pinningViewport = false;
   function syncViewportHeight() {
     const vv = window.visualViewport;
-    const h = vv ? vv.height : window.innerHeight;
-    if (h > 0) {
-      document.documentElement.style.setProperty('--app-height', `${Math.round(h)}px`);
+    const height = Math.round(vv ? vv.height : window.innerHeight);
+    const offsetTop = Math.round(vv ? vv.offsetTop : 0);
+    if (height > 0) {
+      document.documentElement.style.setProperty('--app-height', `${height}px`);
+      document.documentElement.style.setProperty('--app-offset-top', `${offsetTop}px`);
     }
-    if (vv && document.activeElement === el.chatInput) {
-      setTimeout(() => scrollFeedToBottom(false), 60);
+    const layoutHeight = window.innerHeight || height;
+    const keyboardInset = Math.max(0, layoutHeight - height - offsetTop);
+    document.body.classList.toggle('keyboard-open', keyboardInset > 80);
+    if (!pinningViewport && (window.scrollX || window.scrollY || window.pageYOffset)) {
+      pinningViewport = true;
+      window.scrollTo(0, 0);
+      pinningViewport = false;
     }
+    if (document.activeElement === el.chatInput) {
+      scrollFeedToBottom(false);
+    }
+  }
+
+  function pinVisualViewport() {
+    syncViewportHeight();
+    requestAnimationFrame(syncViewportHeight);
+    setTimeout(syncViewportHeight, 80);
+    setTimeout(syncViewportHeight, 260);
   }
 
   function updateAdminChrome() {
@@ -3164,9 +3182,17 @@
   });
 
   el.chatInput.addEventListener('focus', () => {
-    if (isMobileViewport()) {
-      setTimeout(() => scrollFeedToBottom(false), 180);
-    }
+    pinVisualViewport();
+  });
+
+  document.addEventListener('focusin', (e) => {
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (target.matches('input, textarea, select')) pinVisualViewport();
+  });
+
+  document.addEventListener('focusout', () => {
+    setTimeout(syncViewportHeight, 80);
   });
 
   el.chatForm.addEventListener('submit', (e) => {
@@ -3177,7 +3203,9 @@
   // 视口与软键盘尺寸变化监听
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncViewportHeight);
+    window.visualViewport.addEventListener('scroll', syncViewportHeight);
   }
+  window.addEventListener('scroll', syncViewportHeight, { passive: true });
   window.addEventListener('resize', () => {
     syncViewportHeight();
     updateAdminChrome();
