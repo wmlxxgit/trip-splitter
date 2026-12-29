@@ -749,6 +749,28 @@ textarea:focus {
   background: #ede9fe;
 }
 
+.ai-delete-btn {
+  border: 1px solid #fecaca;
+  background: #fff5f5;
+  color: #dc2626;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.5;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.ai-delete-btn:hover {
+  background: #fee2e2;
+}
+
+.ai-delete-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .ai-full-wrap {
   display: flex;
   flex-direction: column;

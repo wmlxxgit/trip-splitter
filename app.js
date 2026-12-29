@@ -1037,6 +1037,7 @@
       aiMetaCtrlHtml = `
         ${showAutoHint ? `<span class="ai-fold-hint">${aiRemainSec}s后折叠</span>` : ''}
         <button class="ai-toggle-fold-btn" type="button" data-toggle-ai-fold="${escapeHtml(msg.id)}">${aiCollapsed ? '展开 ▾' : '收起 ▴'}</button>
+        ${isAdmin ? `<button class="ai-delete-btn" type="button" data-delete-ai-msg="${escapeHtml(msg.id)}" title="管理员删除此条 AI 回复">删除</button>` : ''}
       `;
 
       contentWrapHtml = `
@@ -1098,6 +1099,18 @@
     const oldNode = el.messageFeed.querySelector(`[data-msg-id="${CSS.escape(recalledMsg.id)}"]`);
     if (oldNode) {
       oldNode.replaceWith(buildMessageNode(recalledMsg));
+    }
+  }
+
+  function applyDeletedMessage(messageId) {
+    if (!messageId) return;
+    currentMessages = currentMessages.filter((m) => m.id !== messageId);
+    manuallyExpandedAiIds.delete(messageId);
+    manuallyCollapsedAiIds.delete(messageId);
+    const node = el.messageFeed.querySelector(`[data-msg-id="${CSS.escape(messageId)}"]`);
+    if (node) node.remove();
+    if (currentMessages.length === 0 && streamingMap.size === 0) {
+      renderMessages();
     }
   }
 
@@ -1193,6 +1206,13 @@
       try {
         const { message } = JSON.parse(ev.data);
         if (message) applyRecalledMessage(message);
+      } catch (_) {}
+    });
+
+    es.addEventListener('message_deleted', (ev) => {
+      try {
+        const { messageId } = JSON.parse(ev.data);
+        if (messageId) applyDeletedMessage(messageId);
       } catch (_) {}
     });
 
@@ -1881,6 +1901,7 @@
     isAdmin = false;
     localStorage.removeItem(STORAGE_ADMIN_TOKEN);
     updateAdminChrome();
+    el.messageFeed.querySelectorAll('.ai-delete-btn').forEach((btn) => btn.remove());
     showToast('已退出管理员模式');
   });
 
@@ -2260,6 +2281,25 @@
       const row = toggleAi.closest('.msg-row');
       const willCollapse = !row.classList.contains('ai-collapsed');
       setAiRowCollapsed(row, msgId, willCollapse, true);
+      return;
+    }
+
+    const delAiBtn = e.target.closest('[data-delete-ai-msg]');
+    if (delAiBtn && currentTrip && isAdmin) {
+      const msgId = delAiBtn.dataset.deleteAiMsg;
+      if (!confirm('确定删除这条 AI 回复吗？所有成员的窗口都会同步移除（已保存的行程和账单不受影响）。')) return;
+      delAiBtn.disabled = true;
+      try {
+        await api(
+          `/api/trips/${encodeURIComponent(currentTrip.id)}/messages/${encodeURIComponent(msgId)}`,
+          { method: 'DELETE' }
+        );
+        applyDeletedMessage(msgId);
+        showToast('已删除 AI 回复');
+      } catch (err) {
+        delAiBtn.disabled = false;
+        showToast(err.message || '删除失败');
+      }
       return;
     }
 

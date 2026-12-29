@@ -953,6 +953,34 @@ async function recallMessage(tripId, messageId, memberId, maxAgeMs = 10500) {
   }
 }
 
+async function deleteAiMessage(tripId, messageId) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
+
+    const [rows] = await conn.query(
+      `SELECT id, sender_type FROM messages WHERE id = ? AND trip_id = ? LIMIT 1`,
+      [messageId, tripId]
+    );
+    if (rows.length === 0) throw createHttpError(404, '消息不存在');
+    if (rows[0].sender_type !== 'ai') {
+      throw createHttpError(400, '只能删除 AI 的回复消息');
+    }
+
+    await conn.query(`DELETE FROM messages WHERE id = ? AND trip_id = ?`, [messageId, tripId]);
+    await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [Date.now(), tripId]);
+    await conn.commit();
+    return { id: messageId, tripId };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 // ---------- 项目任务上下文（行程板 + 摘要） ----------
 async function updateItinerary(tripId, itineraryMd) {
   const now = Date.now();
@@ -1136,6 +1164,7 @@ module.exports = {
   listMessagesAfter,
   addMessage,
   recallMessage,
+  deleteAiMessage,
   updateItinerary,
   updateConversationSummary,
   getRawAiConfig,

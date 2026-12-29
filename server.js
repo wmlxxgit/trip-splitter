@@ -465,6 +465,17 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true, message: recalledMsg });
   }
 
+  // ---------- 管理员删除单条 AI 回复消息（保持窗口整洁） ----------
+  const msgDelMatch = pathname.match(/^\/api\/trips\/([^/]+)\/messages\/([^/]+)$/);
+  if (msgDelMatch && method === 'DELETE') {
+    auth.requireAdmin(req);
+    const tripId = decodeURIComponent(msgDelMatch[1]);
+    const messageId = decodeURIComponent(msgDelMatch[2]);
+    await db.deleteAiMessage(tripId, messageId);
+    sse.broadcast(tripId, 'message_deleted', { messageId });
+    return sendJson(res, 200, { ok: true, messageId });
+  }
+
   // ---------- 撤回单笔花费（卡片快捷撤回） ----------
   const expDelMatch = pathname.match(/^\/api\/trips\/([^/]+)\/expenses\/([^/]+)$/);
   if (expDelMatch && method === 'DELETE') {
