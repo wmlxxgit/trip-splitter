@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS `expenses` (
   `category` VARCHAR(32) NOT NULL DEFAULT '其他',
   `expense_date` VARCHAR(16) NOT NULL DEFAULT '',
   `note` VARCHAR(255) NOT NULL DEFAULT '',
+  `link` VARCHAR(1024) NOT NULL DEFAULT '',
   `created_at` BIGINT NOT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_expenses_trip` (`trip_id`),

@@ -57,6 +57,72 @@
 
   const pickColor = (index) => AVATAR_COLORS[index % AVATAR_COLORS.length];
 
+  // 从纯链接或美团/携程/小红书等整段分享文案中安全提取 http(s) URL
+  const URL_REGEX = /https?:\/\/[^\s"'<>，。！？、；：（）【】《》\u4e00-\u9fa5]+/i;
+  const URL_GLOBAL_REGEX = /https?:\/\/[^\s"'<>，。！？、；：（）【】《》\u4e00-\u9fa5]+/gi;
+
+  function sanitizeHttpUrl(rawUrl) {
+    if (!rawUrl) return '';
+    // 去掉 URL 末尾可能误带入的英文标点
+    const cleaned = String(rawUrl).replace(/[.,;:!?)\]}]+$/, '');
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.href;
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function extractFirstUrl(text) {
+    if (!text) return '';
+    const m = String(text).match(URL_REGEX);
+    return m ? sanitizeHttpUrl(m[0]) : '';
+  }
+
+  function detectPlatformLabel(url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host.includes('meituan.com') || host.includes('dpurl.cn')) return '美团';
+      if (host.includes('dianping.com')) return '大众点评';
+      if (host.includes('ctrip.com') || host.includes('ctrip.cn')) return '携程';
+      if (host.includes('xhslink.com') || host.includes('xiaohongshu.com')) return '小红书';
+      if (host.includes('amap.com') || host.includes('gaode.com')) return '高德地图';
+      if (host.includes('map.baidu.com')) return '百度地图';
+      if (host.includes('fliggy.com')) return '飞猪';
+      if (host.includes('qunar.com')) return '去哪儿';
+      if (host.includes('airbnb')) return 'Airbnb';
+      if (host.includes('booking.com')) return 'Booking';
+      if (host.includes('taobao.com') || host.includes('tb.cn') || host.includes('tmall.com')) return '淘宝/飞猪';
+      if (host.includes('jd.com')) return '京东';
+      if (host.includes('douyin.com')) return '抖音';
+      return host.replace(/^www\./, '');
+    } catch (_) {
+      return '相关';
+    }
+  }
+
+  function renderNoteWithLinks(note) {
+    const str = String(note || '');
+    let out = '';
+    let lastIndex = 0;
+    URL_GLOBAL_REGEX.lastIndex = 0;
+    let m;
+    while ((m = URL_GLOBAL_REGEX.exec(str)) !== null) {
+      out += escapeHtml(str.slice(lastIndex, m.index));
+      const safe = sanitizeHttpUrl(m[0]);
+      if (safe) {
+        const label = detectPlatformLabel(safe);
+        out += `<a class="inline-link" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}链接 ↗</a>`;
+      } else {
+        out += escapeHtml(m[0]);
+      }
+      lastIndex = m.index + m[0].length;
+    }
+    out += escapeHtml(str.slice(lastIndex));
+    return out;
+  }
+
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -388,6 +454,8 @@
     selectAllParticipants: document.getElementById('selectAllParticipants'),
     clearParticipants: document.getElementById('clearParticipants'),
     perPersonPreview: document.getElementById('perPersonPreview'),
+    expenseLink: document.getElementById('expenseLink'),
+    linkPreviewHint: document.getElementById('linkPreviewHint'),
     expenseNote: document.getElementById('expenseNote'),
     expenseSubmitBtn: document.getElementById('expenseSubmitBtn'),
 
@@ -641,6 +709,21 @@
         const perCents =
           participants.length > 0 ? Math.round(exp.amountCents / participants.length) : exp.amountCents;
 
+        const extractedUrl = extractFirstUrl(exp.link);
+        const linkHtml = extractedUrl
+          ? `<div class="expense-link-row">
+              <a class="expense-link-btn" href="${escapeHtml(extractedUrl)}" target="_blank" rel="noopener noreferrer">
+                <span>打开${escapeHtml(detectPlatformLabel(extractedUrl))}链接</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+              <button class="expense-link-copy" type="button" data-copy-link="${escapeHtml(exp.link)}">复制</button>
+            </div>`
+          : exp.link
+            ? `<div class="expense-link-row">
+                <button class="expense-link-copy" type="button" data-copy-link="${escapeHtml(exp.link)}">复制分享口令</button>
+              </div>`
+            : '';
+
         return `
           <article class="expense-item">
             <div class="expense-main">
@@ -653,7 +736,8 @@
                 <span>分摊：${escapeHtml(partText)}</span>
                 <span>日期：${escapeHtml(exp.date || '-')}</span>
               </div>
-              ${exp.note ? `<div class="expense-note">${escapeHtml(exp.note)}</div>` : ''}
+              ${linkHtml}
+              ${exp.note ? `<div class="expense-note">${renderNoteWithLinks(exp.note)}</div>` : ''}
             </div>
             <div class="expense-right">
               <div>
@@ -778,6 +862,33 @@
     return lines.join('\n');
   }
 
+  function updateLinkPreviewHint() {
+    const raw = (el.expenseLink.value || '').trim();
+    if (!raw) {
+      el.linkPreviewHint.classList.add('hidden');
+      el.linkPreviewHint.classList.remove('link-hint-ok');
+      el.linkPreviewHint.textContent = '';
+      return;
+    }
+    const url = extractFirstUrl(raw);
+    el.linkPreviewHint.classList.remove('hidden');
+    if (url) {
+      const platform = detectPlatformLabel(url);
+      el.linkPreviewHint.classList.add('link-hint-ok');
+      el.linkPreviewHint.textContent = `已识别 ${platform} 链接，保存后可点击直接跳转`;
+      // 若消费项目尚未填写，且分享文案里带有【标题】，自动帮用户填入
+      if (!el.expenseTitle.value.trim()) {
+        const titleMatch = raw.match(/【([^】]{2,36})】/);
+        if (titleMatch && titleMatch[1]) {
+          el.expenseTitle.value = titleMatch[1].trim();
+        }
+      }
+    } else {
+      el.linkPreviewHint.classList.remove('link-hint-ok');
+      el.linkPreviewHint.textContent = '未检测到 http(s) 网址，将作为分享口令保存（支持一键复制）';
+    }
+  }
+
   function resetExpenseForm() {
     el.editingExpenseId.value = '';
     el.expenseFormTitle.textContent = '记录一笔花费';
@@ -785,6 +896,8 @@
     el.cancelEditBtn.classList.add('hidden');
     el.expenseTitle.value = '';
     el.expenseAmount.value = '';
+    el.expenseLink.value = '';
+    updateLinkPreviewHint();
     el.expenseNote.value = '';
     el.expenseDate.value = todayStr();
     const trip = getCurrentTrip();
@@ -1192,6 +1305,7 @@
   });
 
   el.expenseAmount.addEventListener('input', updatePerPersonPreview);
+  el.expenseLink.addEventListener('input', updateLinkPreviewHint);
 
   el.selectAllParticipants.addEventListener('click', () => {
     el.participantsBox.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
@@ -1224,6 +1338,7 @@
     const payerId = el.expensePayer.value;
     const category = el.expenseCategory.value;
     const date = el.expenseDate.value || todayStr();
+    const link = el.expenseLink.value.trim();
     const note = el.expenseNote.value.trim();
     const participantIds = Array.from(
       el.participantsBox.querySelectorAll('input[type="checkbox"]:checked')
@@ -1235,7 +1350,7 @@
     if (participantIds.length === 0) return showToast('请至少选择 1 位分摊成员');
 
     const editingId = el.editingExpenseId.value;
-    const payload = { title, amountCents, payerId, participantIds, category, date, note };
+    const payload = { title, amountCents, payerId, participantIds, category, date, link, note };
 
     try {
       if (serverEnabled) {
@@ -1275,8 +1390,15 @@
 
   el.cancelEditBtn.addEventListener('click', resetExpenseForm);
 
-  // 编辑 / 删除花费
+  // 编辑 / 删除花费 / 复制链接
   el.expenseList.addEventListener('click', async (e) => {
+    const copyLinkBtn = e.target.closest('[data-copy-link]');
+    if (copyLinkBtn) {
+      await copyText(copyLinkBtn.dataset.copyLink || '');
+      showToast('已复制分享链接/文案');
+      return;
+    }
+
     const editBtn = e.target.closest('[data-edit-expense]');
     const delBtn = e.target.closest('[data-delete-expense]');
     const trip = getCurrentTrip();
@@ -1292,6 +1414,8 @@
       el.expenseAmount.value = (exp.amountCents / 100).toFixed(2);
       el.expenseCategory.value = exp.category || '其他';
       el.expenseDate.value = exp.date || todayStr();
+      el.expenseLink.value = exp.link || '';
+      updateLinkPreviewHint();
       el.expenseNote.value = exp.note || '';
       renderExpenseFormOptions(trip, exp.participantIds, exp.payerId);
       el.expenseTitle.focus();

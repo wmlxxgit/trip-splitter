@@ -153,6 +153,7 @@ async function initDatabase() {
       category VARCHAR(32) NOT NULL DEFAULT '其他',
       expense_date VARCHAR(16) NOT NULL DEFAULT '',
       note VARCHAR(255) NOT NULL DEFAULT '',
+      link VARCHAR(1024) NOT NULL DEFAULT '',
       created_at BIGINT NOT NULL,
       PRIMARY KEY (id),
       KEY idx_expenses_trip (trip_id),
@@ -160,6 +161,18 @@ async function initDatabase() {
       CONSTRAINT fk_expenses_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  // 平滑迁移：若旧表尚未包含 link 字段则自动补充
+  const [linkCols] = await pool.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'expenses' AND COLUMN_NAME = 'link'`,
+    [safeDbName]
+  );
+  if (linkCols.length === 0) {
+    await pool.query(
+      `ALTER TABLE expenses ADD COLUMN link VARCHAR(1024) NOT NULL DEFAULT '' AFTER note`
+    );
+  }
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS settled_transfers (
@@ -184,7 +197,7 @@ async function assembleTrips(tripRows, conn = pool) {
     ids
   );
   const [expenseRows] = await conn.query(
-    `SELECT id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, created_at
+    `SELECT id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, link, created_at
      FROM expenses WHERE trip_id IN (${placeholders}) ORDER BY created_at ASC`,
     ids
   );
@@ -214,7 +227,8 @@ async function assembleTrips(tripRows, conn = pool) {
       participantIds: safeParseArray(e.participant_ids),
       category: e.category || '其他',
       date: e.expense_date || '',
-      note: e.note || ''
+      note: e.note || '',
+      link: e.link || ''
     });
   });
 
@@ -331,8 +345,8 @@ async function createTrip(body = {}) {
         const amountCents = Math.round(Number(e.amountCents));
         if (!e.title || !Number.isFinite(amountCents) || amountCents <= 0 || !e.payerId) continue;
         await conn.query(
-          `INSERT INTO expenses (id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO expenses (id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, link, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             e.id || uid(),
             tripId,
@@ -343,6 +357,7 @@ async function createTrip(body = {}) {
             e.category || '其他',
             e.date || '',
             String(e.note || '').trim(),
+            String(e.link || '').trim().slice(0, 1024),
             now + i
           ]
         );
@@ -536,12 +551,13 @@ async function createExpense(tripId, body = {}) {
       participantIds: Array.isArray(body.participantIds) ? body.participantIds : [],
       category: body.category || '其他',
       date: body.date || '',
-      note: String(body.note || '').trim()
+      note: String(body.note || '').trim(),
+      link: String(body.link || '').trim().slice(0, 1024)
     };
 
     await conn.query(
-      `INSERT INTO expenses (id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO expenses (id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, link, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         tripId,
@@ -552,6 +568,7 @@ async function createExpense(tripId, body = {}) {
         record.category,
         record.date,
         record.note,
+        record.link,
         now
       ]
     );
@@ -583,7 +600,7 @@ async function updateExpense(tripId, expId, body = {}) {
 
     const [res] = await conn.query(
       `UPDATE expenses
-       SET title = ?, amount_cents = ?, payer_id = ?, participant_ids = ?, category = ?, expense_date = ?, note = ?
+       SET title = ?, amount_cents = ?, payer_id = ?, participant_ids = ?, category = ?, expense_date = ?, note = ?, link = ?
        WHERE id = ? AND trip_id = ?`,
       [
         title,
@@ -593,6 +610,7 @@ async function updateExpense(tripId, expId, body = {}) {
         body.category || '其他',
         body.date || '',
         String(body.note || '').trim(),
+        String(body.link || '').trim().slice(0, 1024),
         expId,
         tripId
       ]

@@ -157,8 +157,19 @@
             </div>
 
             <div class="field">
+              <label for="expenseLink">分享链接（可选）</label>
+              <input
+                id="expenseLink"
+                type="text"
+                maxlength="1000"
+                placeholder="直接粘贴美团、携程、大众点评、小红书等分享链接或整段文案"
+              />
+              <p id="linkPreviewHint" class="helper-text hidden"></p>
+            </div>
+
+            <div class="field">
               <label for="expenseNote">备注（可选）</label>
-              <input id="expenseNote" type="text" maxlength="80" placeholder="补充说明，例如人均含酒水等" />
+              <input id="expenseNote" type="text" maxlength="200" placeholder="补充说明，也可直接贴网址（自动可点击）" />
             </div>
 
             <button id="expenseSubmitBtn" class="btn btn-primary btn-block" type="submit">保存这笔花费</button>
