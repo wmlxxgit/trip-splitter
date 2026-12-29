@@ -782,10 +782,20 @@
       .join('')}</div>`;
   }
 
+  function getLatestAiMessageId() {
+    for (let i = currentMessages.length - 1; i >= 0; i--) {
+      if (currentMessages[i] && currentMessages[i].senderType === 'ai') {
+        return currentMessages[i].id;
+      }
+    }
+    return '';
+  }
+
   function shouldAiStartCollapsed(msg) {
     if (!msg || msg.senderType !== 'ai') return false;
     if (manuallyExpandedAiIds.has(msg.id)) return false;
     if (manuallyCollapsedAiIds.has(msg.id)) return true;
+    if (msg.id === getLatestAiMessageId()) return false;
     const elapsed = Date.now() - Number(msg.createdAt || 0);
     return elapsed >= AI_AUTO_COLLAPSE_MS;
   }
@@ -854,8 +864,9 @@
     let contentWrapHtml = `<div class="msg-bubble">${bubbleContentHtml}</div>${renderActionCardsHtml(msg.meta)}`;
 
     if (isAi) {
+      const isLatestAi = msg.id === getLatestAiMessageId();
       const showAutoHint =
-        !aiCollapsed && !manuallyExpandedAiIds.has(msg.id) && elapsed < AI_AUTO_COLLAPSE_MS;
+        !aiCollapsed && !isLatestAi && !manuallyExpandedAiIds.has(msg.id) && elapsed < AI_AUTO_COLLAPSE_MS;
       const aiRemainSec = Math.max(1, Math.ceil((AI_AUTO_COLLAPSE_MS - elapsed) / 1000));
       aiMetaCtrlHtml = `
         ${showAutoHint ? `<span class="ai-fold-hint">${aiRemainSec}s后折叠</span>` : ''}
@@ -939,11 +950,12 @@
       }
     });
 
-    // 2. AI 对话超过 10s 自动折叠（用户手动点开的永不自动折叠）
+    // 2. AI 对话超过 10s 自动折叠（最后 1 条 AI 消息 & 用户手动点开的永不自动折叠）
+    const latestAiId = getLatestAiMessageId();
     el.messageFeed.querySelectorAll('.msg-row.ai-msg[data-msg-id]').forEach((row) => {
       const msgId = row.dataset.msgId;
       if (!msgId || row.classList.contains('ai-collapsed')) return;
-      if (manuallyExpandedAiIds.has(msgId)) {
+      if (msgId === latestAiId || manuallyExpandedAiIds.has(msgId)) {
         const hint = row.querySelector('.ai-fold-hint');
         if (hint) hint.remove();
         return;
