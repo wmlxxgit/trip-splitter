@@ -1,6 +1,8 @@
 (() => {
   const STORAGE_PROFILE = 'ai_trip_profile_v1';
   const STORAGE_ADMIN_TOKEN = 'ai_trip_admin_token_v1';
+  const RECALL_WINDOW_MS = 10000;
+  const AI_AUTO_COLLAPSE_MS = 10000;
   const AVATAR_EMOJIS = ['🧭', '🏔️', '🏖️', '🚗', '🏕️', '🍜', '📸', '🎒', '🐼', '🦊', '🐱', '🐶', '🌸', '⚡'];
   const AVATAR_COLORS = ['#2563eb', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#4f46e5'];
 
@@ -261,6 +263,8 @@
   let askAiMode = false;
   let eventSource = null;
   let streamingMap = new Map(); // tempId -> { el, contentEl, statusEl, text }
+  let manuallyExpandedAiIds = new Set(); // 用户手动点开过的 AI 对话，不再自动折叠
+  let manuallyCollapsedAiIds = new Set(); // 用户手动收起过的 AI 对话
 
   // 受邀加入临时状态
   let gateTargetTrip = null;
@@ -570,6 +574,8 @@
       currentTrip = data.trip;
       currentSettlement = data.settlement;
       currentMessages = data.messages || [];
+      manuallyExpandedAiIds.clear();
+      manuallyCollapsedAiIds.clear();
       botName = data.botName || 'AI出游管家';
       aiReady = Boolean(data.aiReady);
 
@@ -748,6 +754,42 @@
     return `<div class="action-cards">${parts.join('')}</div>`;
   }
 
+  function buildAiPreviewText(content) {
+    const plain = String(content || '')
+      .replace(/```[\s\S]*?```/g, ' [代码] ')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+      .replace(/[#>*_`~|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!plain) return 'AI 管家回复（点击展开详情）';
+    return plain.length > 52 ? `${plain.slice(0, 52)}...` : plain;
+  }
+
+  function buildAiCardTagsHtml(meta) {
+    const cards = meta && Array.isArray(meta.cards) ? meta.cards : [];
+    if (cards.length === 0) return '';
+    const labels = [];
+    cards.forEach((c) => {
+      if (c.type === 'expense') labels.push('✓ 自动记账');
+      else if (c.type === 'settlement') labels.push('🧾 结算单');
+      else if (c.type === 'itinerary') labels.push('📋 行程攻略');
+      else if (c.type === 'hotels') labels.push('🏨 酒店比价');
+    });
+    const unique = [...new Set(labels)];
+    if (unique.length === 0) return '';
+    return `<div class="ai-collapsed-tags">${unique
+      .map((t) => `<span class="ai-collapsed-tag">${escapeHtml(t)}</span>`)
+      .join('')}</div>`;
+  }
+
+  function shouldAiStartCollapsed(msg) {
+    if (!msg || msg.senderType !== 'ai') return false;
+    if (manuallyExpandedAiIds.has(msg.id)) return false;
+    if (manuallyCollapsedAiIds.has(msg.id)) return true;
+    const elapsed = Date.now() - Number(msg.createdAt || 0);
+    return elapsed >= AI_AUTO_COLLAPSE_MS;
+  }
+
   function buildMessageNode(msg) {
     if (msg.senderType === 'system') {
       const div = document.createElement('div');
@@ -760,10 +802,14 @@
     const myId = getMyMemberId();
     const isAi = msg.senderType === 'ai';
     const isMine = !isAi && msg.memberId && msg.memberId === myId;
+    const now = Date.now();
+    const elapsed = now - Number(msg.createdAt || 0);
+    const aiCollapsed = isAi ? shouldAiStartCollapsed(msg) : false;
 
     const row = document.createElement('div');
-    row.className = `msg-row ${isMine ? 'mine' : ''} ${isAi ? 'ai-msg' : ''}`;
+    row.className = `msg-row ${isMine ? 'mine' : ''} ${isAi ? 'ai-msg' : ''} ${aiCollapsed ? 'ai-collapsed' : ''}`;
     row.dataset.msgId = msg.id;
+    row.dataset.createdAt = String(Number(msg.createdAt || 0));
     if (msg.memberId) row.dataset.memberId = msg.memberId;
 
     const liveMember =
@@ -796,6 +842,41 @@
       ? `<div class="md-content">${renderMarkdown(msg.content)}</div>`
       : `<div class="md-content">${renderMarkdown(msg.content)}</div>${linkPillsHtml}`;
 
+    // 自己 10 秒内发出的消息显示撤回倒计时按钮
+    let recallBtnHtml = '';
+    if (isMine && elapsed < RECALL_WINDOW_MS) {
+      const remainSec = Math.max(1, Math.ceil((RECALL_WINDOW_MS - elapsed) / 1000));
+      recallBtnHtml = `<button class="recall-btn" type="button" data-recall-msg="${escapeHtml(msg.id)}" data-created-at="${Number(msg.createdAt || 0)}">撤回 (${remainSec}s)</button>`;
+    }
+
+    // AI 消息折叠控制区
+    let aiMetaCtrlHtml = '';
+    let contentWrapHtml = `<div class="msg-bubble">${bubbleContentHtml}</div>${renderActionCardsHtml(msg.meta)}`;
+
+    if (isAi) {
+      const showAutoHint =
+        !aiCollapsed && !manuallyExpandedAiIds.has(msg.id) && elapsed < AI_AUTO_COLLAPSE_MS;
+      const aiRemainSec = Math.max(1, Math.ceil((AI_AUTO_COLLAPSE_MS - elapsed) / 1000));
+      aiMetaCtrlHtml = `
+        ${showAutoHint ? `<span class="ai-fold-hint">${aiRemainSec}s后折叠</span>` : ''}
+        <button class="ai-toggle-fold-btn" type="button" data-toggle-ai-fold="${escapeHtml(msg.id)}">${aiCollapsed ? '展开 ▾' : '收起 ▴'}</button>
+      `;
+
+      contentWrapHtml = `
+        <div class="ai-collapsed-bar" data-expand-ai="${escapeHtml(msg.id)}" title="点击展开 AI 完整回复">
+          <div class="ai-collapsed-main">
+            <div class="ai-collapsed-preview">${escapeHtml(buildAiPreviewText(msg.content))}</div>
+            ${buildAiCardTagsHtml(msg.meta)}
+          </div>
+          <span class="ai-collapsed-cta">展开 ▾</span>
+        </div>
+        <div class="ai-full-wrap">
+          <div class="msg-bubble">${bubbleContentHtml}</div>
+          ${renderActionCardsHtml(msg.meta)}
+        </div>
+      `;
+    }
+
     row.innerHTML = `
       ${avatarHtml}
       <div class="msg-body">
@@ -803,13 +884,83 @@
           <span class="msg-sender">${escapeHtml(displayName)}</span>
           ${isAi ? '<span class="ai-badge">AI 管家</span>' : ''}
           <span>${formatTime(msg.createdAt)}</span>
+          ${recallBtnHtml}
+          ${aiMetaCtrlHtml}
         </div>
-        <div class="msg-bubble">${bubbleContentHtml}</div>
-        ${renderActionCardsHtml(msg.meta)}
+        ${contentWrapHtml}
       </div>`;
 
     return row;
   }
+
+  function setAiRowCollapsed(row, msgId, collapsed, isManual = false) {
+    if (!row) return;
+    if (isManual) {
+      if (!collapsed) {
+        // 用户自己点开后，永久保持展开不再自动折叠
+        manuallyExpandedAiIds.add(msgId);
+        manuallyCollapsedAiIds.delete(msgId);
+      } else {
+        manuallyExpandedAiIds.delete(msgId);
+        manuallyCollapsedAiIds.add(msgId);
+      }
+    }
+    row.classList.toggle('ai-collapsed', collapsed);
+    const btn = row.querySelector('[data-toggle-ai-fold]');
+    if (btn) btn.textContent = collapsed ? '展开 ▾' : '收起 ▴';
+    const hint = row.querySelector('.ai-fold-hint');
+    if (hint && (collapsed || isManual)) hint.remove();
+  }
+
+  function applyRecalledMessage(recalledMsg) {
+    if (!recalledMsg || !recalledMsg.id) return;
+    const idx = currentMessages.findIndex((m) => m.id === recalledMsg.id);
+    if (idx !== -1) {
+      currentMessages[idx] = recalledMsg;
+    }
+    const oldNode = el.messageFeed.querySelector(`[data-msg-id="${CSS.escape(recalledMsg.id)}"]`);
+    if (oldNode) {
+      oldNode.replaceWith(buildMessageNode(recalledMsg));
+    }
+  }
+
+  // 统一轻量定时器：驱动 10s 撤回按钮倒计时与 AI 对话 10s 自动折叠
+  function tickMessageTimers() {
+    const now = Date.now();
+
+    // 1. 自己消息 10s 撤回倒计时
+    el.messageFeed.querySelectorAll('.recall-btn').forEach((btn) => {
+      const createdAt = Number(btn.dataset.createdAt || 0);
+      const remain = RECALL_WINDOW_MS - (now - createdAt);
+      if (remain <= 0) {
+        btn.remove();
+      } else {
+        btn.textContent = `撤回 (${Math.ceil(remain / 1000)}s)`;
+      }
+    });
+
+    // 2. AI 对话超过 10s 自动折叠（用户手动点开的永不自动折叠）
+    el.messageFeed.querySelectorAll('.msg-row.ai-msg[data-msg-id]').forEach((row) => {
+      const msgId = row.dataset.msgId;
+      if (!msgId || row.classList.contains('ai-collapsed')) return;
+      if (manuallyExpandedAiIds.has(msgId)) {
+        const hint = row.querySelector('.ai-fold-hint');
+        if (hint) hint.remove();
+        return;
+      }
+      const createdAt = Number(row.dataset.createdAt || 0);
+      if (!createdAt) return;
+      const remain = AI_AUTO_COLLAPSE_MS - (now - createdAt);
+      if (remain <= 0) {
+        setAiRowCollapsed(row, msgId, true, false);
+      } else {
+        const hint = row.querySelector('.ai-fold-hint');
+        if (hint) hint.textContent = `${Math.ceil(remain / 1000)}s后折叠`;
+      }
+    });
+  }
+
+  setInterval(tickMessageTimers, 500);
 
   function scrollFeedToBottom(smooth = false) {
     el.messageFeed.scrollTo({
@@ -857,6 +1008,13 @@
       try {
         const msg = JSON.parse(ev.data);
         appendMessageIfNew(msg);
+      } catch (_) {}
+    });
+
+    es.addEventListener('message_recalled', (ev) => {
+      try {
+        const { message } = JSON.parse(ev.data);
+        if (message) applyRecalledMessage(message);
       } catch (_) {}
     });
 
@@ -1710,8 +1868,47 @@
     if (window.innerWidth <= 1024) closeDrawers();
   });
 
-  // 聊天流 & 右侧看板的卡片交互委托（撤回账单 / 标记结清 / 复制 / 跳转 Tab）
+  // 聊天流 & 右侧看板的卡片交互委托（撤回消息 / 展开收起 AI / 撤回账单 / 复制 / 跳转 Tab）
   async function handleCardClick(e) {
+    const recallBtn = e.target.closest('[data-recall-msg]');
+    if (recallBtn && currentTrip) {
+      const msgId = recallBtn.dataset.recallMsg;
+      const myMemberId = getMyMemberId();
+      recallBtn.disabled = true;
+      try {
+        const res = await api(
+          `/api/trips/${encodeURIComponent(currentTrip.id)}/messages/${encodeURIComponent(msgId)}/recall`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ memberId: myMemberId })
+          }
+        );
+        applyRecalledMessage(res.message);
+        showToast('已撤回消息');
+      } catch (err) {
+        recallBtn.disabled = false;
+        showToast(err.message || '撤回失败');
+      }
+      return;
+    }
+
+    const expandAi = e.target.closest('[data-expand-ai]');
+    if (expandAi) {
+      const msgId = expandAi.dataset.expandAi;
+      const row = expandAi.closest('.msg-row');
+      setAiRowCollapsed(row, msgId, false, true);
+      return;
+    }
+
+    const toggleAi = e.target.closest('[data-toggle-ai-fold]');
+    if (toggleAi) {
+      const msgId = toggleAi.dataset.toggleAiFold;
+      const row = toggleAi.closest('.msg-row');
+      const willCollapse = !row.classList.contains('ai-collapsed');
+      setAiRowCollapsed(row, msgId, willCollapse, true);
+      return;
+    }
+
     const copyRaw = e.target.closest('[data-copy-raw]');
     if (copyRaw) {
       await copyText(copyRaw.dataset.copyRaw || '');

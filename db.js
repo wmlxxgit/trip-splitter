@@ -886,6 +886,73 @@ async function addMessage(
   }
 }
 
+async function recallMessage(tripId, messageId, memberId, maxAgeMs = 10500) {
+  const cleanMemberId = String(memberId || '').trim();
+  if (!cleanMemberId) throw createHttpError(403, '无法识别当前成员身份');
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
+
+    const [rows] = await conn.query(
+      `SELECT id, trip_id, sender_type, member_id, sender_name, created_at
+       FROM messages WHERE id = ? AND trip_id = ? LIMIT 1`,
+      [messageId, tripId]
+    );
+    if (rows.length === 0) throw createHttpError(404, '消息不存在');
+    const target = rows[0];
+
+    if (target.sender_type !== 'member') {
+      throw createHttpError(400, '该消息不可撤回');
+    }
+    if (target.member_id !== cleanMemberId) {
+      throw createHttpError(403, '只能撤回自己发送的消息');
+    }
+
+    const elapsed = Date.now() - Number(target.created_at || 0);
+    if (elapsed > maxAgeMs) {
+      throw createHttpError(400, '消息发送已超过 10 秒，无法撤回');
+    }
+
+    const recalledContent = `${target.sender_name} 撤回了一条消息`;
+    const meta = { recalled: true, recalledBy: cleanMemberId };
+    await conn.query(
+      `UPDATE messages
+       SET sender_type = 'system',
+           member_id = '',
+           sender_name = '系统',
+           sender_color = '#64748b',
+           sender_avatar = '',
+           content = ?,
+           meta_json = ?
+       WHERE id = ? AND trip_id = ?`,
+      [recalledContent, JSON.stringify(meta), messageId, tripId]
+    );
+    await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [Date.now(), tripId]);
+    await conn.commit();
+
+    return {
+      id: target.id,
+      tripId,
+      senderType: 'system',
+      memberId: '',
+      senderName: '系统',
+      senderColor: '#64748b',
+      senderAvatar: '',
+      content: recalledContent,
+      meta,
+      createdAt: Number(target.created_at)
+    };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 // ---------- 项目任务上下文（行程板 + 摘要） ----------
 async function updateItinerary(tripId, itineraryMd) {
   const now = Date.now();
@@ -1068,6 +1135,7 @@ module.exports = {
   listMessages,
   listMessagesAfter,
   addMessage,
+  recallMessage,
   updateItinerary,
   updateConversationSummary,
   getRawAiConfig,

@@ -694,7 +694,8 @@ textarea:focus {
 .msg-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -702,6 +703,124 @@ textarea:focus {
 .msg-sender {
   font-weight: 600;
   color: #334155;
+}
+
+.recall-btn {
+  border: 1px solid #fecaca;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.5;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.recall-btn:hover {
+  background: #fee2e2;
+}
+
+.recall-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ai-fold-hint {
+  font-size: 11px;
+  color: #8b5cf6;
+  opacity: 0.85;
+}
+
+.ai-toggle-fold-btn {
+  border: 1px solid #ddd6fe;
+  background: var(--ai-soft);
+  color: var(--ai);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.5;
+}
+
+.ai-toggle-fold-btn:hover {
+  background: #ede9fe;
+}
+
+.ai-full-wrap {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+}
+
+.ai-collapsed-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border-top-left-radius: 4px;
+  background: linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%);
+  border: 1px solid #ddd6fe;
+  cursor: pointer;
+  max-width: 100%;
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.06);
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.ai-collapsed-bar:hover {
+  border-color: #a78bfa;
+  background: #f5f3ff;
+}
+
+.ai-collapsed-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ai-collapsed-preview {
+  font-size: 13px;
+  color: #475569;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-collapsed-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ai-collapsed-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.ai-collapsed-cta {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ai);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.msg-row.ai-collapsed .ai-full-wrap {
+  display: none;
+}
+
+.msg-row.ai-collapsed .ai-collapsed-bar {
+  display: flex;
 }
 
 .ai-badge {

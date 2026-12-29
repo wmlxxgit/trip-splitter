@@ -350,6 +350,23 @@ async function handleApi(req, res, urlObj) {
     });
   }
 
+  // ---------- 10 秒内撤回自己的群聊消息 ----------
+  const recallMatch = pathname.match(/^\/api\/trips\/([^/]+)\/messages\/([^/]+)\/recall$/);
+  if (recallMatch && method === 'POST') {
+    const tripId = decodeURIComponent(recallMatch[1]);
+    const messageId = decodeURIComponent(recallMatch[2]);
+    const body = await readJsonBody(req);
+    let memberId = String(body.memberId || '').trim();
+    if (!memberId && auth.isAdminRequest(req)) {
+      const trip = await db.getTripById(tripId);
+      const adminM = trip && (trip.members.find((m) => m.isAdmin) || trip.members[0]);
+      if (adminM) memberId = adminM.id;
+    }
+    const recalledMsg = await db.recallMessage(tripId, messageId, memberId);
+    sse.broadcast(tripId, 'message_recalled', { messageId, message: recalledMsg });
+    return sendJson(res, 200, { ok: true, message: recalledMsg });
+  }
+
   // ---------- 撤回单笔花费（卡片快捷撤回） ----------
   const expDelMatch = pathname.match(/^\/api\/trips\/([^/]+)\/expenses\/([^/]+)$/);
   if (expDelMatch && method === 'DELETE') {
