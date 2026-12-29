@@ -2,334 +2,330 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AA出游记 · 多人出行费用均摊结算</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AI 出游管家 · 多人协同群聊</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- 顶部导航栏 -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-logo" aria-hidden="true">✈</div>
-        <div>
-          <h1>AA出游记</h1>
-          <p class="brand-sub">多人出行费用统计、邀请协同与一键均摊结算</p>
+  <!-- 未进入出游团时的欢迎/受邀加入着陆页 -->
+  <div id="gateView" class="gate-view">
+    <div class="gate-card">
+      <div class="gate-logo">✦</div>
+      <h1 class="gate-title">AI 出游管家</h1>
+      <p class="gate-sub">群聊查攻略 · 对话自动记账 · 一键精确均摊结算</p>
+
+      <!-- 受邀加入预览块（打开 ?join=XXXXXX 或查到邀请码后显示） -->
+      <div id="gateInviteBox" class="gate-invite-box hidden">
+        <div class="gate-invite-tag">邀请你加入出游团</div>
+        <div id="gateTripName" class="gate-trip-name"></div>
+        <div id="gateTripMeta" class="gate-trip-meta"></div>
+
+        <div id="gateClaimWrap" class="field hidden">
+          <label>点选认领已有成员</label>
+          <div id="gateClaimList" class="chip-wrap"></div>
         </div>
-      </div>
 
-      <div class="trip-controls">
-        <label class="sr-only" for="tripSelect">选择行程</label>
-        <select id="tripSelect" class="trip-select" title="切换出行行程"></select>
-        <button id="newTripBtn" class="btn btn-primary" type="button">+ 新建行程</button>
-        <button id="openJoinBtn" class="btn btn-ghost" type="button">加入行程</button>
-        <button id="renameTripBtn" class="btn btn-ghost" type="button" title="重命名当前行程">重命名</button>
-        <button id="deleteTripBtn" class="btn btn-ghost btn-danger-text" type="button" title="删除当前行程">删除</button>
-      </div>
-    </header>
-
-    <!-- 多人邀请协作条 -->
-    <section id="collabBanner" class="collab-banner" aria-label="多人协作与邀请">
-      <div class="collab-left">
-        <span id="syncDot" class="sync-dot"></span>
-        <span id="syncBadgeText" class="collab-mode-text">多人同步已就绪</span>
-        <span id="inviteCodeWrap" class="invite-code-pill" title="点击复制邀请码">
-          邀请码：<strong id="inviteCodeDisplay">------</strong>
-        </span>
-      </div>
-      <div class="collab-actions">
-        <button id="copyInviteLinkBtn" class="btn btn-primary btn-sm" type="button">复制邀请链接</button>
-        <button id="copyInviteMsgBtn" class="btn btn-ghost btn-sm" type="button">复制微信群邀请文案</button>
-      </div>
-    </section>
-
-    <!-- 数据概览卡片 -->
-    <section class="summary-grid" aria-label="行程概览">
-      <div class="stat-card">
-        <span class="stat-label">行程总花费</span>
-        <strong id="statTotal" class="stat-value">¥0.00</strong>
-        <span id="statCount" class="stat-meta">共 0 笔消费</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-label">同行人数</span>
-        <strong id="statMembers" class="stat-value">0 人</strong>
-        <span id="statAvg" class="stat-meta">人均约 ¥0.00</span>
-      </div>
-      <div class="stat-card stat-card-action">
-        <div>
-          <span class="stat-label">结算状态</span>
-          <strong id="statStatus" class="stat-value stat-value-sm">待结算</strong>
-          <span id="statStatusMeta" class="stat-meta">录入花费后点击右侧按钮结算</span>
+        <div class="field">
+          <label for="gateNickInput">或输入你的名字直接加入</label>
+          <input id="gateNickInput" type="text" maxlength="20" placeholder="例如：小明、小红" />
         </div>
-        <button id="openSettleBtn" class="btn btn-accent btn-lg" type="button">立即结算</button>
-      </div>
-    </section>
 
-    <!-- 主内容两栏布局 -->
-    <main class="main-grid">
-      <!-- 左栏：成员管理 + 记一笔 -->
-      <div class="left-col">
-        <!-- 成员管理卡片 -->
-        <section class="card">
-          <div class="card-header">
-            <h2>出行成员</h2>
-            <span id="memberCountBadge" class="badge">0 人</span>
-          </div>
-          <form id="memberForm" class="inline-form" autocomplete="off">
+        <button id="gateJoinConfirmBtn" class="btn btn-primary btn-block" type="button">立即进入群聊</button>
+        <button id="gateBackCodeBtn" class="btn btn-ghost btn-block btn-sm" type="button">换一个邀请码</button>
+      </div>
+
+      <!-- 邀请码输入块 -->
+      <form id="gateCodeForm" class="gate-form" autocomplete="off">
+        <div class="field">
+          <label for="gateCodeInput">通过邀请码加入出游团</label>
+          <div class="inline-row">
             <input
-              id="memberNameInput"
+              id="gateCodeInput"
               type="text"
-              maxlength="16"
-              placeholder="输入成员昵称，如：小明"
+              maxlength="8"
+              class="code-input"
+              placeholder="输入 6 位邀请码"
               required
             />
-            <button class="btn btn-primary" type="submit">添加成员</button>
-          </form>
-          <div id="memberList" class="member-list"></div>
-        </section>
-
-        <!-- 记一笔卡片 -->
-        <section class="card">
-          <div class="card-header">
-            <h2 id="expenseFormTitle">记录一笔花费</h2>
-            <button id="cancelEditBtn" class="btn btn-ghost btn-sm hidden" type="button">取消编辑</button>
+            <button class="btn btn-primary" type="submit">加入</button>
           </div>
-          <form id="expenseForm" class="expense-form" autocomplete="off">
-            <input type="hidden" id="editingExpenseId" value="" />
+        </div>
+      </form>
 
-            <div class="form-row two-col">
-              <div class="field">
-                <label for="expenseTitle">消费项目</label>
-                <input
-                  id="expenseTitle"
-                  type="text"
-                  maxlength="40"
-                  placeholder="如：晚餐火锅、高铁票、民宿"
-                  required
-                />
-              </div>
-              <div class="field">
-                <label for="expenseAmount">金额 (元)</label>
-                <input
-                  id="expenseAmount"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  max="9999999"
-                  placeholder="0.00"
-                  required
-                />
-              </div>
-            </div>
-
-            <div class="form-row three-col">
-              <div class="field">
-                <label for="expensePayer">付款人</label>
-                <select id="expensePayer" required></select>
-              </div>
-              <div class="field">
-                <label for="expenseCategory">分类</label>
-                <select id="expenseCategory">
-                  <option value="餐饮">餐饮</option>
-                  <option value="交通">交通</option>
-                  <option value="住宿">住宿</option>
-                  <option value="门票">门票</option>
-                  <option value="购物">购物</option>
-                  <option value="其他">其他</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="expenseDate">日期</label>
-                <input id="expenseDate" type="date" required />
-              </div>
-            </div>
-
-            <div class="field">
-              <div class="field-label-row">
-                <label>参与分摊成员</label>
-                <div class="quick-links">
-                  <button id="selectAllParticipants" class="link-btn" type="button">全选</button>
-                  <button id="clearParticipants" class="link-btn" type="button">清空</button>
-                </div>
-              </div>
-              <div id="participantsBox" class="participants-box"></div>
-              <p id="perPersonPreview" class="helper-text">添加成员后可选择分摊人员</p>
-            </div>
-
-            <div class="field">
-              <label for="expenseLink">分享链接（可选）</label>
-              <input
-                id="expenseLink"
-                type="text"
-                maxlength="1000"
-                placeholder="直接粘贴美团、携程、大众点评、小红书等分享链接或整段文案"
-              />
-              <p id="linkPreviewHint" class="helper-text hidden"></p>
-            </div>
-
-            <div class="field">
-              <label for="expenseNote">备注（可选）</label>
-              <input id="expenseNote" type="text" maxlength="200" placeholder="补充说明，也可直接贴网址（自动可点击）" />
-            </div>
-
-            <button id="expenseSubmitBtn" class="btn btn-primary btn-block" type="submit">保存这笔花费</button>
-          </form>
-        </section>
-      </div>
-
-      <!-- 右栏：费用明细列表 + 结算结果区 -->
-      <div class="right-col">
-        <!-- 费用明细 -->
-        <section class="card">
-          <div class="card-header wrap-header">
-            <h2>花费明细</h2>
-            <div class="filter-bar">
-              <select id="filterPayer" aria-label="按付款人筛选">
-                <option value="all">全部付款人</option>
-              </select>
-              <select id="filterCategory" aria-label="按分类筛选">
-                <option value="all">全部分类</option>
-                <option value="餐饮">餐饮</option>
-                <option value="交通">交通</option>
-                <option value="住宿">住宿</option>
-                <option value="门票">门票</option>
-                <option value="购物">购物</option>
-                <option value="其他">其他</option>
-              </select>
-            </div>
-          </div>
-
-          <div id="expenseList" class="expense-list"></div>
-        </section>
-
-        <!-- 结算面板 -->
-        <section id="settlementSection" class="card settlement-card hidden" aria-live="polite">
-          <div class="card-header wrap-header">
-            <div>
-              <h2>费用结算方案</h2>
-              <p class="card-sub">已自动精确到分，并优化为最少转账次数</p>
-            </div>
-            <div class="header-actions">
-              <button id="copyReportBtn" class="btn btn-primary btn-sm" type="button">复制群账单</button>
-              <button id="closeSettleBtn" class="btn btn-ghost btn-sm" type="button">收起</button>
-            </div>
-          </div>
-
-          <!-- 每人实付 / 应摊 / 净额 -->
-          <div class="sub-section">
-            <h3>成员收支汇总</h3>
-            <div class="table-wrap">
-              <table class="summary-table">
-                <thead>
-                  <tr>
-                    <th>成员</th>
-                    <th class="num">实付金额</th>
-                    <th class="num">应摊金额</th>
-                    <th class="num">结算差额</th>
-                  </tr>
-                </thead>
-                <tbody id="memberSummaryBody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- 转账建议 -->
-          <div class="sub-section">
-            <div class="sub-header">
-              <h3>转账方案</h3>
-              <span id="transferProgress" class="badge"></span>
-            </div>
-            <div id="transferList" class="transfer-list"></div>
-          </div>
-
-          <!-- 分类统计 -->
-          <div class="sub-section">
-            <h3>分类支出占比</h3>
-            <div id="categoryBars" class="category-bars"></div>
-          </div>
-        </section>
-      </div>
-    </main>
-
-    <!-- 底部工具栏 -->
-    <footer class="footer-bar">
-      <div id="syncStatus" class="footer-note">本地存储模式：数据自动保存在当前浏览器本地。</div>
-      <div class="footer-actions">
-        <button id="loadDemoBtn" class="btn btn-ghost btn-sm" type="button">加载示例行程</button>
-        <button id="exportBtn" class="btn btn-ghost btn-sm" type="button">导出 JSON</button>
-        <label class="btn btn-ghost btn-sm file-btn">
-          导入 JSON
-          <input id="importInput" type="file" accept="application/json" hidden />
-        </label>
-      </div>
-    </footer>
+      <div class="gate-divider"><span>管理员入口</span></div>
+      <button id="gateAdminLoginBtn" class="btn btn-ghost btn-block" type="button">
+        管理员登录（开启出游团 / 配置 AI 管家）
+      </button>
+    </div>
   </div>
 
-  <!-- 新建/重命名行程弹窗 -->
-  <dialog id="tripModal" class="modal">
-    <form id="tripModalForm" method="dialog" class="modal-content">
-      <h3 id="tripModalTitle">新建出行行程</h3>
+  <!-- 主群聊工作空间 -->
+  <div id="workspaceView" class="workspace hidden">
+    <!-- 移动端抽屉遮罩 -->
+    <div id="mobileOverlay" class="mobile-overlay hidden"></div>
+
+    <!-- 左栏：出游团列表（仅管理员可见） -->
+    <aside id="leftSidebar" class="left-sidebar hidden">
+      <div class="sidebar-head">
+        <div class="brand-mini">
+          <span class="brand-icon">✦</span>
+          <strong>AI 出游管家</strong>
+        </div>
+        <button id="closeLeftBtn" class="icon-btn mobile-only" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="newTripBtn" class="btn btn-primary btn-block" type="button">+ 开启新出游团</button>
+      </div>
+
+      <div class="sidebar-section-label">全部出游团</div>
+      <div id="tripList" class="trip-list"></div>
+
+      <div class="sidebar-foot">
+        <button id="openAiConfigBtn" class="btn btn-ghost btn-block btn-sm" type="button">⚙ 配置 AI 管家</button>
+        <button id="adminLogoutBtn" class="btn btn-ghost btn-block btn-sm danger-text" type="button">退出管理员</button>
+      </div>
+    </aside>
+
+    <!-- 中栏：群聊主界面 -->
+    <main class="chat-main">
+      <!-- 聊天顶部栏 -->
+      <header class="chat-header">
+        <div class="chat-header-left">
+          <button id="openLeftBtn" class="icon-btn admin-only hidden" type="button" title="出游团列表">☰</button>
+          <div class="trip-heading">
+            <div class="trip-title-row">
+              <h2 id="currentTripTitle">未选择出游团</h2>
+              <span id="aiStatusDot" class="ai-pill" title="AI 管家状态">✨ AI 就绪</span>
+            </div>
+            <div id="currentTripSub" class="trip-sub"></div>
+          </div>
+        </div>
+
+        <div class="chat-header-right">
+          <button id="copyInviteBtn" class="btn btn-primary btn-sm" type="button">邀请好友</button>
+          <button id="toggleBoardBtn" class="btn btn-ghost btn-sm" type="button">行程 &amp; 账单</button>
+          <button id="headerAdminBtn" class="btn btn-ghost btn-sm" type="button">管理员</button>
+        </div>
+      </header>
+
+      <!-- 聊天消息流 -->
+      <section id="messageFeed" class="message-feed" aria-live="polite"></section>
+
+      <!-- 底部输入区 -->
+      <footer class="composer-wrap">
+        <!-- 快捷指令胶囊 -->
+        <div class="quick-prompts">
+          <button class="quick-chip" type="button" data-quick="plan">📍 查路线攻略</button>
+          <button class="quick-chip" type="button" data-quick="expense">💰 帮我记一笔</button>
+          <button class="quick-chip" type="button" data-quick="settle">🧾 汇总结算</button>
+          <button class="quick-chip" type="button" data-quick="itinerary">📋 整理行程板</button>
+        </div>
+
+        <form id="chatForm" class="composer-box">
+          <button
+            id="askAiToggle"
+            class="ai-toggle-btn"
+            type="button"
+            title="点亮后直接向 AI 出游管家提问（或输入 @AI 唤起）"
+          >
+            <span class="spark">✦</span>
+            <span>问AI</span>
+          </button>
+
+          <textarea
+            id="chatInput"
+            rows="1"
+            placeholder="发消息给群友，直接粘贴美团/携程链接，或点左侧「问AI」/ 输入 @AI 唤起管家..."
+          ></textarea>
+
+          <button id="sendBtn" class="btn btn-primary send-btn" type="submit">发送</button>
+        </form>
+      </footer>
+    </main>
+
+    <!-- 右栏：轻量任务看板（行程攻略 + 实时账单概览） -->
+    <aside id="rightBoard" class="right-board">
+      <div class="board-head">
+        <div class="board-tabs">
+          <button class="board-tab active" type="button" data-tab="itinerary">行程攻略</button>
+          <button class="board-tab" type="button" data-tab="bill">
+            实时账单 <span id="billBadge" class="mini-badge">¥0</span>
+          </button>
+          <button class="board-tab" type="button" data-tab="members">
+            成员 <span id="memberBadge" class="mini-badge">0</span>
+          </button>
+        </div>
+        <button id="closeBoardBtn" class="icon-btn" type="button" aria-label="收起看板">×</button>
+      </div>
+
+      <!-- Tab 1: 行程攻略 -->
+      <div id="tabItinerary" class="board-pane">
+        <div class="pane-toolbar">
+          <span class="pane-hint">由 AI 管家根据群聊实时整理沉淀</span>
+          <button id="copyItineraryBtn" class="btn btn-ghost btn-xs" type="button">复制攻略</button>
+        </div>
+        <div id="itineraryContent" class="itinerary-md"></div>
+      </div>
+
+      <!-- Tab 2: 实时账单（无表单，纯查看/结算/标记结清） -->
+      <div id="tabBill" class="board-pane hidden">
+        <div class="bill-hero">
+          <div>
+            <span class="bill-hero-label">当前总花费</span>
+            <strong id="boardTotal" class="bill-hero-val">¥0.00</strong>
+          </div>
+          <button id="askAiSettleBtn" class="btn btn-accent btn-sm" type="button">让 AI 总结账单</button>
+        </div>
+
+        <div class="board-block">
+          <div class="block-head">
+            <h4>转账结算方案</h4>
+            <button id="copyBillTextBtn" class="link-btn" type="button">复制群账单</button>
+          </div>
+          <div id="boardTransfers" class="board-list"></div>
+        </div>
+
+        <div class="board-block">
+          <div class="block-head">
+            <h4>花费流水</h4>
+            <span id="boardExpCount" class="pane-hint">0 笔</span>
+          </div>
+          <div id="boardExpenses" class="board-list"></div>
+        </div>
+      </div>
+
+      <!-- Tab 3: 成员与邀请 -->
+      <div id="tabMembers" class="board-pane hidden">
+        <div class="invite-card">
+          <div class="invite-card-label">出游团邀请码</div>
+          <div id="boardInviteCode" class="invite-card-code">------</div>
+          <div class="invite-card-btns">
+            <button id="boardCopyLinkBtn" class="btn btn-primary btn-xs" type="button">复制邀请链接</button>
+            <button id="boardCopyMsgBtn" class="btn btn-ghost btn-xs" type="button">复制微信邀请文案</button>
+          </div>
+        </div>
+        <div id="boardMembers" class="board-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 管理员登录弹窗 -->
+  <dialog id="adminLoginModal" class="modal">
+    <form id="adminLoginForm" method="dialog" class="modal-body">
+      <div class="modal-head">
+        <h3>管理员登录</h3>
+        <button id="adminLoginClose" class="icon-btn" type="button">×</button>
+      </div>
+      <p class="modal-desc">仅管理员可以开启出游团项目并配置 AI 管家模型（DeepSeek 等）。</p>
       <div class="field">
-        <label for="tripNameInput">行程名称</label>
-        <input id="tripNameInput" type="text" maxlength="30" placeholder="例如：五一川西自驾游" required />
+        <label for="adminPasswordInput">管理员口令</label>
+        <input id="adminPasswordInput" type="password" placeholder="请输入 .env 中配置的 ADMIN_PASSWORD" required />
       </div>
-      <div id="creatorNameField" class="field">
-        <label for="creatorNameInput">你的昵称（可选，创建后自动加入）</label>
-        <input id="creatorNameInput" type="text" maxlength="16" placeholder="如：小明" />
-      </div>
-      <div class="modal-actions">
-        <button id="tripModalCancel" class="btn btn-ghost" type="button">取消</button>
-        <button class="btn btn-primary" type="submit">确定</button>
+      <div class="modal-foot">
+        <button id="adminLoginCancel" class="btn btn-ghost" type="button">取消</button>
+        <button class="btn btn-primary" type="submit">登录</button>
       </div>
     </form>
   </dialog>
 
-  <!-- 受邀加入 / 输入邀请码弹窗 -->
-  <dialog id="joinModal" class="modal modal-wide">
-    <div class="modal-content">
+  <!-- 开启新出游团弹窗（仅管理员） -->
+  <dialog id="newTripModal" class="modal">
+    <form id="newTripForm" method="dialog" class="modal-body">
       <div class="modal-head">
-        <h3>加入同行账本</h3>
-        <button id="joinModalClose" class="chip-remove" type="button" aria-label="关闭">×</button>
+        <h3>开启新出游团</h3>
+        <button id="newTripClose" class="icon-btn" type="button">×</button>
       </div>
-
-      <form id="joinLookupForm" class="inline-form" autocomplete="off">
-        <input
-          id="joinCodeInput"
-          type="text"
-          maxlength="8"
-          class="code-input"
-          placeholder="输入 6 位邀请码，如 A3K9P2"
-          required
-        />
-        <button class="btn btn-primary" type="submit">查找行程</button>
-      </form>
-
-      <div id="joinPreviewBox" class="join-preview hidden">
-        <div class="join-banner">
-          <div class="join-banner-tag">邀请你一起 AA 记账</div>
-          <div id="joinTripTitle" class="join-banner-title"></div>
-          <div id="joinTripMeta" class="join-banner-meta"></div>
-        </div>
-
-        <div id="joinClaimSection" class="field hidden">
-          <label>方式一：点选认领行程里已有的你的名字</label>
-          <div id="joinClaimList" class="participants-box"></div>
-        </div>
-
-        <div class="field">
-          <label for="joinNickInput">方式二：或输入你的昵称直接加入</label>
-          <input id="joinNickInput" type="text" maxlength="16" placeholder="输入你在本次出行中的昵称" />
-        </div>
-
-        <div class="modal-actions">
-          <button id="joinCancelBtn" class="btn btn-ghost" type="button">取消</button>
-          <button id="joinConfirmBtn" class="btn btn-accent" type="button">确认加入并开始记账</button>
-        </div>
+      <div class="field">
+        <label for="newTripNameInput">出游团名称</label>
+        <input id="newTripNameInput" type="text" maxlength="40" placeholder="例如：五一川西 4 日自驾游" required />
       </div>
-    </div>
+      <div class="field">
+        <label for="newTripCreatorInput">你在群里的昵称</label>
+        <input id="newTripCreatorInput" type="text" maxlength="20" placeholder="例如：小明（团长）" />
+      </div>
+      <div class="modal-foot">
+        <button id="newTripCancel" class="btn btn-ghost" type="button">取消</button>
+        <button class="btn btn-primary" type="submit">立即开启</button>
+      </div>
+    </form>
   </dialog>
 
-  <!-- 轻提示 -->
+  <!-- 管理员配置 AI 管家弹窗 -->
+  <dialog id="aiConfigModal" class="modal modal-lg">
+    <form id="aiConfigForm" method="dialog" class="modal-body">
+      <div class="modal-head">
+        <h3>⚙ 配置 AI 出游管家</h3>
+        <button id="aiConfigClose" class="icon-btn" type="button">×</button>
+      </div>
+
+      <div class="field">
+        <label>快速选择模型厂商预设</label>
+        <div id="aiPresetBar" class="preset-bar"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="aiBotName">管家昵称</label>
+          <input id="aiBotName" type="text" maxlength="32" placeholder="AI出游管家" required />
+        </div>
+        <div class="field">
+          <label for="aiModel">模型名称（Model）</label>
+          <input id="aiModel" type="text" maxlength="100" placeholder="如 deepseek-chat" required />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="aiBaseUrl">API Base URL（兼容 OpenAI 协议）</label>
+        <input id="aiBaseUrl" type="text" placeholder="https://api.deepseek.com/v1" required />
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label for="aiApiKey">API Key</label>
+          <span id="aiKeyStatus" class="pane-hint">未配置</span>
+        </div>
+        <input id="aiApiKey" type="password" placeholder="输入新的 API Key（留空则保持当前已存 Key 不变）" />
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="aiSearchProvider">联网搜索攻略（可选）</label>
+          <select id="aiSearchProvider">
+            <option value="none">关闭（仅使用大模型自身知识）</option>
+            <option value="bocha">博查搜索 Bocha（国内查攻略推荐）</option>
+            <option value="tavily">Tavily Search</option>
+          </select>
+        </div>
+        <div class="field" id="aiSearchKeyField">
+          <div class="label-row">
+            <label for="aiSearchApiKey">搜索 API Key</label>
+            <span id="aiSearchKeyStatus" class="pane-hint"></span>
+          </div>
+          <input id="aiSearchApiKey" type="password" placeholder="留空保持不变" />
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label for="aiSystemPrompt">管家角色指令（System Prompt）</label>
+          <button id="resetPromptBtn" class="link-btn" type="button">恢复默认</button>
+        </div>
+        <textarea id="aiSystemPrompt" rows="4"></textarea>
+      </div>
+
+      <div id="aiTestResult" class="test-result hidden"></div>
+
+      <div class="modal-foot between">
+        <button id="testAiBtn" class="btn btn-ghost" type="button">测试连通性</button>
+        <div class="foot-right">
+          <button id="aiConfigCancel" class="btn btn-ghost" type="button">取消</button>
+          <button class="btn btn-primary" type="submit">保存配置</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="app.js"></script>

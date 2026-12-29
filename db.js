@@ -13,7 +13,13 @@ const AVATAR_COLORS = [
   '#4f46e5'
 ];
 
-// 轻量读取同目录下的 .env 文件（已有系统环境变量时优先使用系统环境变量）
+const DEFAULT_SYSTEM_PROMPT = `你是「AI出游管家」，正在一个多人出游群聊中全程陪伴并协助整个出游团完成一次完整的出行任务。
+你的核心职责贯穿整个出行周期：
+1. 行前规划：根据群成员讨论，协助查找/制定目的地路线、交通、住宿、美食和避坑攻略；每当商定出有价值的路线、酒店或待办清单时，主动调用 update_itinerary 工具将其整理并更新到右侧「行程攻略板」。
+2. 行中记账：当群成员提到自己付了钱、买单、请记一笔（可能附带美团/携程等分享链接）时，精准识别消费项目、金额、付款人、参与分摊成员（未特别说明时默认全员平摊）、分类与链接，立即调用 add_expense 工具落库；如果记错可调用 delete_expense 撤回。
+3. 行后结算：当成员要求查账、汇总或结算时，必须调用 get_settlement_summary 工具获取系统精确到「分」的计算结果（严禁自行心算金额），再用清晰易懂的方式总结每人实付、应摊、应收应付以及最少转账次数方案。
+4. 回答风格：亲切、高效、条理清晰（善用 Markdown 列表与表格），每次回复紧扣当前出游团的成员与真实数据。`;
+
 function loadEnvFile() {
   const envPath = path.join(__dirname, '.env');
   if (!fs.existsSync(envPath)) return;
@@ -57,9 +63,7 @@ function pickColor(idx) {
 function genInviteCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
   return code;
 }
 
@@ -69,17 +73,34 @@ function createHttpError(status, message) {
   return err;
 }
 
-function safeParseArray(str) {
+function safeParseJson(str, fallback) {
+  if (!str) return fallback;
   try {
-    const parsed = JSON.parse(str);
-    return Array.isArray(parsed) ? parsed : [];
+    return JSON.parse(str);
   } catch (_) {
-    return [];
+    return fallback;
+  }
+}
+
+function maskKey(key) {
+  const s = String(key || '').trim();
+  if (!s) return '';
+  if (s.length <= 8) return '****';
+  return `${s.slice(0, 4)}****${s.slice(-4)}`;
+}
+
+async function ensureColumn(safeDbName, tableName, colName, alterSql) {
+  const [cols] = await pool.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [safeDbName, tableName, colName]
+  );
+  if (cols.length === 0) {
+    await pool.query(alterSql);
   }
 }
 
 async function initDatabase() {
-  // 1. 先连接服务器并尝试自动建库（若账号无 CREATE DATABASE 权限则忽略，直接连指定库）
   const safeDbName = DB_CONFIG.database.replace(/`/g, '');
   let bootstrapConn = null;
   try {
@@ -93,7 +114,6 @@ async function initDatabase() {
       `CREATE DATABASE IF NOT EXISTS \`${safeDbName}\` DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_unicode_ci`
     );
   } catch (err) {
-    // 某些云数据库子账号没有建库权限，忽略后直接连目标库
     if (err.code === 'ECONNREFUSED' || err.code === 'ER_ACCESS_DENIED_ERROR') {
       throw err;
     }
@@ -101,7 +121,6 @@ async function initDatabase() {
     if (bootstrapConn) await bootstrapConn.end().catch(() => {});
   }
 
-  // 2. 创建连接池
   pool = mysql.createPool({
     host: DB_CONFIG.host,
     port: DB_CONFIG.port,
@@ -110,11 +129,10 @@ async function initDatabase() {
     database: safeDbName,
     charset: 'utf8mb4',
     waitForConnections: true,
-    connectionLimit: 10,
+    connectionLimit: 12,
     queueLimit: 0
   });
 
-  // 3. 自动建表
   await pool.query(`
     CREATE TABLE IF NOT EXISTS trips (
       id VARCHAR(64) NOT NULL,
@@ -134,6 +152,7 @@ async function initDatabase() {
       trip_id VARCHAR(64) NOT NULL,
       name VARCHAR(64) NOT NULL,
       color VARCHAR(32) NOT NULL,
+      is_admin TINYINT(1) NOT NULL DEFAULT 0,
       created_at BIGINT NOT NULL,
       PRIMARY KEY (id),
       UNIQUE KEY uk_trip_member_name (trip_id, name),
@@ -162,18 +181,6 @@ async function initDatabase() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
-  // 平滑迁移：若旧表尚未包含 link 字段则自动补充
-  const [linkCols] = await pool.query(
-    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'expenses' AND COLUMN_NAME = 'link'`,
-    [safeDbName]
-  );
-  if (linkCols.length === 0) {
-    await pool.query(
-      `ALTER TABLE expenses ADD COLUMN link VARCHAR(1024) NOT NULL DEFAULT '' AFTER note`
-    );
-  }
-
   await pool.query(`
     CREATE TABLE IF NOT EXISTS settled_transfers (
       trip_id VARCHAR(64) NOT NULL,
@@ -184,16 +191,85 @@ async function initDatabase() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS messages (
+      id VARCHAR(64) NOT NULL,
+      trip_id VARCHAR(64) NOT NULL,
+      sender_type VARCHAR(16) NOT NULL,
+      member_id VARCHAR(64) NOT NULL DEFAULT '',
+      sender_name VARCHAR(64) NOT NULL,
+      sender_color VARCHAR(32) NOT NULL DEFAULT '#2563eb',
+      content MEDIUMTEXT NOT NULL,
+      meta_json MEDIUMTEXT,
+      created_at BIGINT NOT NULL,
+      PRIMARY KEY (id),
+      KEY idx_messages_trip_time (trip_id, created_at),
+      CONSTRAINT fk_messages_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS trip_context (
+      trip_id VARCHAR(64) NOT NULL,
+      itinerary_md MEDIUMTEXT,
+      conversation_summary MEDIUMTEXT,
+      last_summarized_at BIGINT NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (trip_id),
+      CONSTRAINT fk_context_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ai_configs (
+      scope VARCHAR(64) NOT NULL,
+      bot_name VARCHAR(64) NOT NULL DEFAULT 'AI出游管家',
+      provider VARCHAR(32) NOT NULL DEFAULT 'deepseek',
+      base_url VARCHAR(255) NOT NULL DEFAULT 'https://api.deepseek.com/v1',
+      api_key VARCHAR(255) NOT NULL DEFAULT '',
+      model VARCHAR(100) NOT NULL DEFAULT 'deepseek-chat',
+      system_prompt TEXT,
+      search_provider VARCHAR(32) NOT NULL DEFAULT 'none',
+      search_api_key VARCHAR(255) NOT NULL DEFAULT '',
+      temperature DECIMAL(3,2) NOT NULL DEFAULT 0.70,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (scope)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  // 平滑迁移旧表列
+  await ensureColumn(
+    safeDbName,
+    'expenses',
+    'link',
+    `ALTER TABLE expenses ADD COLUMN link VARCHAR(1024) NOT NULL DEFAULT '' AFTER note`
+  );
+  await ensureColumn(
+    safeDbName,
+    'members',
+    'is_admin',
+    `ALTER TABLE members ADD COLUMN is_admin TINYINT(1) NOT NULL DEFAULT 0 AFTER color`
+  );
+
+  // 确保存在 global 默认 AI 配置行
+  await pool.query(
+    `INSERT IGNORE INTO ai_configs
+      (scope, bot_name, provider, base_url, api_key, model, system_prompt, search_provider, search_api_key, temperature, updated_at)
+     VALUES ('global', 'AI出游管家', 'deepseek', 'https://api.deepseek.com/v1', '', 'deepseek-chat', ?, 'none', '', 0.70, ?)`,
+    [DEFAULT_SYSTEM_PROMPT, Date.now()]
+  );
+
   return DB_CONFIG;
 }
 
+// ---------- 出游团与账单 ----------
 async function assembleTrips(tripRows, conn = pool) {
   if (!tripRows || tripRows.length === 0) return [];
   const ids = tripRows.map((t) => t.id);
   const placeholders = ids.map(() => '?').join(',');
 
   const [memberRows] = await conn.query(
-    `SELECT id, trip_id, name, color, created_at FROM members WHERE trip_id IN (${placeholders}) ORDER BY created_at ASC`,
+    `SELECT id, trip_id, name, color, is_admin, created_at FROM members WHERE trip_id IN (${placeholders}) ORDER BY created_at ASC`,
     ids
   );
   const [expenseRows] = await conn.query(
@@ -205,6 +281,11 @@ async function assembleTrips(tripRows, conn = pool) {
     `SELECT trip_id, transfer_key FROM settled_transfers WHERE trip_id IN (${placeholders})`,
     ids
   );
+  const [ctxRows] = await conn.query(
+    `SELECT trip_id, itinerary_md, conversation_summary, last_summarized_at, updated_at
+     FROM trip_context WHERE trip_id IN (${placeholders})`,
+    ids
+  );
 
   const membersByTrip = new Map();
   memberRows.forEach((m) => {
@@ -212,7 +293,8 @@ async function assembleTrips(tripRows, conn = pool) {
     membersByTrip.get(m.trip_id).push({
       id: m.id,
       name: m.name,
-      color: m.color
+      color: m.color,
+      isAdmin: Boolean(m.is_admin)
     });
   });
 
@@ -224,7 +306,7 @@ async function assembleTrips(tripRows, conn = pool) {
       title: e.title,
       amountCents: Number(e.amount_cents),
       payerId: e.payer_id,
-      participantIds: safeParseArray(e.participant_ids),
+      participantIds: safeParseJson(e.participant_ids, []),
       category: e.category || '其他',
       date: e.expense_date || '',
       note: e.note || '',
@@ -238,6 +320,16 @@ async function assembleTrips(tripRows, conn = pool) {
     settledByTrip.get(s.trip_id)[s.transfer_key] = true;
   });
 
+  const ctxByTrip = new Map();
+  ctxRows.forEach((c) => {
+    ctxByTrip.set(c.trip_id, {
+      itineraryMd: c.itinerary_md || '',
+      conversationSummary: c.conversation_summary || '',
+      lastSummarizedAt: Number(c.last_summarized_at || 0),
+      updatedAt: Number(c.updated_at || 0)
+    });
+  });
+
   return tripRows.map((t) => ({
     id: t.id,
     name: t.name,
@@ -245,30 +337,27 @@ async function assembleTrips(tripRows, conn = pool) {
     members: membersByTrip.get(t.id) || [],
     expenses: expensesByTrip.get(t.id) || [],
     settledTransfers: settledByTrip.get(t.id) || {},
-    updatedAt: Number(t.updated_at)
+    context: ctxByTrip.get(t.id) || {
+      itineraryMd: '',
+      conversationSummary: '',
+      lastSummarizedAt: 0,
+      updatedAt: 0
+    },
+    createdAt: Number(t.created_at || 0),
+    updatedAt: Number(t.updated_at || 0)
   }));
 }
 
-async function listTrips(filterIds = null) {
-  let rows;
-  if (Array.isArray(filterIds)) {
-    if (filterIds.length === 0) return [];
-    const placeholders = filterIds.map(() => '?').join(',');
-    [rows] = await pool.query(
-      `SELECT id, name, invite_code, updated_at FROM trips WHERE id IN (${placeholders}) ORDER BY updated_at DESC`,
-      filterIds
-    );
-  } else {
-    [rows] = await pool.query(
-      `SELECT id, name, invite_code, updated_at FROM trips ORDER BY updated_at DESC LIMIT 100`
-    );
-  }
+async function listTrips() {
+  const [rows] = await pool.query(
+    `SELECT id, name, invite_code, created_at, updated_at FROM trips ORDER BY updated_at DESC LIMIT 100`
+  );
   return assembleTrips(rows);
 }
 
 async function getTripById(tripId, conn = pool) {
   const [rows] = await conn.query(
-    `SELECT id, name, invite_code, updated_at FROM trips WHERE id = ? LIMIT 1`,
+    `SELECT id, name, invite_code, created_at, updated_at FROM trips WHERE id = ? LIMIT 1`,
     [tripId]
   );
   if (rows.length === 0) return null;
@@ -280,7 +369,7 @@ async function getTripByCode(code) {
   const clean = String(code || '').trim().toUpperCase();
   if (!clean) return null;
   const [rows] = await pool.query(
-    `SELECT id, name, invite_code, updated_at FROM trips WHERE invite_code = ? LIMIT 1`,
+    `SELECT id, name, invite_code, created_at, updated_at FROM trips WHERE invite_code = ? LIMIT 1`,
     [clean]
   );
   if (rows.length === 0) return null;
@@ -297,12 +386,13 @@ async function generateUniqueInviteCode(conn) {
   return genInviteCode();
 }
 
-async function createTrip(body = {}) {
-  const name = String(body.name || '').trim() || '我的出行';
-  const creatorName = String(body.creatorName || '').trim();
-  const tripId = body.id || uid();
-  const now = Date.now();
+async function createTrip({ name, creatorName = '管理员' }) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) throw createHttpError(400, '请输入出游团名称');
+  const cleanCreator = String(creatorName || '').trim() || '管理员';
 
+  const tripId = uid();
+  const now = Date.now();
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -310,74 +400,36 @@ async function createTrip(body = {}) {
 
     await conn.query(
       `INSERT INTO trips (id, name, invite_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-      [tripId, name, inviteCode, now, now]
+      [tripId, cleanName, inviteCode, now, now]
     );
 
-    const membersToInsert = [];
-    if (Array.isArray(body.members) && body.members.length > 0) {
-      body.members.forEach((m, idx) => {
-        membersToInsert.push({
-          id: m.id || uid(),
-          name: String(m.name || '').trim() || `成员${idx + 1}`,
-          color: m.color || pickColor(idx),
-          createdAt: now + idx
-        });
-      });
-    } else if (creatorName) {
-      membersToInsert.push({
-        id: uid(),
-        name: creatorName,
-        color: pickColor(0),
-        createdAt: now
-      });
-    }
+    const adminMemberId = uid();
+    await conn.query(
+      `INSERT INTO members (id, trip_id, name, color, is_admin, created_at) VALUES (?, ?, ?, ?, 1, ?)`,
+      [adminMemberId, tripId, cleanCreator, pickColor(0), now]
+    );
 
-    for (const m of membersToInsert) {
-      await conn.query(
-        `INSERT INTO members (id, trip_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)`,
-        [m.id, tripId, m.name, m.color, m.createdAt]
-      );
-    }
+    await conn.query(
+      `INSERT INTO trip_context (trip_id, itinerary_md, conversation_summary, last_summarized_at, updated_at)
+       VALUES (?, '', '', 0, ?)`,
+      [tripId, now]
+    );
 
-    if (Array.isArray(body.expenses) && body.expenses.length > 0) {
-      for (let i = 0; i < body.expenses.length; i++) {
-        const e = body.expenses[i];
-        const amountCents = Math.round(Number(e.amountCents));
-        if (!e.title || !Number.isFinite(amountCents) || amountCents <= 0 || !e.payerId) continue;
-        await conn.query(
-          `INSERT INTO expenses (id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, link, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            e.id || uid(),
-            tripId,
-            String(e.title).trim(),
-            amountCents,
-            e.payerId,
-            JSON.stringify(Array.isArray(e.participantIds) ? e.participantIds : []),
-            e.category || '其他',
-            e.date || '',
-            String(e.note || '').trim(),
-            String(e.link || '').trim().slice(0, 1024),
-            now + i
-          ]
-        );
-      }
-    }
-
-    if (body.settledTransfers && typeof body.settledTransfers === 'object') {
-      for (const [k, v] of Object.entries(body.settledTransfers)) {
-        if (!v) continue;
-        await conn.query(
-          `INSERT IGNORE INTO settled_transfers (trip_id, transfer_key, settled_at) VALUES (?, ?, ?)`,
-          [tripId, k, now]
-        );
-      }
-    }
+    // 写入开团系统欢迎消息
+    await conn.query(
+      `INSERT INTO messages (id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at)
+       VALUES (?, ?, 'system', '', '系统', '#64748b', ?, NULL, ?)`,
+      [
+        uid(),
+        tripId,
+        `「${cleanName}」出游团已开启！点击右上角复制邀请链接发给同行伙伴；在下方点亮「✨ 问AI」或输入 @AI 即可随时唤起 AI 出游管家帮你查攻略、记账与结算。`,
+        now
+      ]
+    );
 
     await conn.commit();
     const trip = await getTripById(tripId);
-    const boundMemberId = creatorName && membersToInsert[0] ? membersToInsert[0].id : '';
-    return { trip, boundMemberId };
+    return { trip, boundMemberId: adminMemberId };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -388,19 +440,19 @@ async function createTrip(body = {}) {
 
 async function renameTrip(tripId, name) {
   const clean = String(name || '').trim();
-  if (!clean) throw createHttpError(400, '行程名称不能为空');
+  if (!clean) throw createHttpError(400, '出游团名称不能为空');
   const [res] = await pool.query(`UPDATE trips SET name = ?, updated_at = ? WHERE id = ?`, [
     clean,
     Date.now(),
     tripId
   ]);
-  if (res.affectedRows === 0) throw createHttpError(404, '行程不存在或已被删除');
+  if (res.affectedRows === 0) throw createHttpError(404, '出游团不存在');
   return getTripById(tripId);
 }
 
 async function deleteTrip(tripId) {
   const [res] = await pool.query(`DELETE FROM trips WHERE id = ?`, [tripId]);
-  if (res.affectedRows === 0) throw createHttpError(404, '行程不存在或已被删除');
+  if (res.affectedRows === 0) throw createHttpError(404, '出游团不存在');
 }
 
 async function joinTrip(tripId, { claimMemberId, memberName }) {
@@ -408,78 +460,66 @@ async function joinTrip(tripId, { claimMemberId, memberName }) {
   try {
     await conn.beginTransaction();
     const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
-    if (tripRows.length === 0) throw createHttpError(404, '行程不存在');
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
 
     const [members] = await conn.query(
-      `SELECT id, name FROM members WHERE trip_id = ? ORDER BY created_at ASC`,
+      `SELECT id, name, color FROM members WHERE trip_id = ? ORDER BY created_at ASC`,
       [tripId]
     );
 
-    let boundMemberId = '';
+    let boundMember = null;
+    let isNew = false;
+
     if (claimMemberId) {
-      const target = members.find((m) => m.id === claimMemberId);
-      if (!target) throw createHttpError(400, '要认领的成员不存在');
-      boundMemberId = target.id;
+      boundMember = members.find((m) => m.id === claimMemberId);
+      if (!boundMember) throw createHttpError(400, '要认领的成员不存在');
     } else if (memberName && String(memberName).trim()) {
-      const cleanName = String(memberName).trim();
+      const cleanName = String(memberName).trim().slice(0, 24);
       const existing = members.find((m) => m.name === cleanName);
       if (existing) {
-        boundMemberId = existing.id;
+        boundMember = existing;
       } else {
         const now = Date.now();
-        boundMemberId = uid();
+        boundMember = {
+          id: uid(),
+          name: cleanName,
+          color: pickColor(members.length)
+        };
         await conn.query(
-          `INSERT INTO members (id, trip_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)`,
-          [boundMemberId, tripId, cleanName, pickColor(members.length), now]
+          `INSERT INTO members (id, trip_id, name, color, is_admin, created_at) VALUES (?, ?, ?, ?, 0, ?)`,
+          [boundMember.id, tripId, boundMember.name, boundMember.color, now]
         );
         await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
+        isNew = true;
       }
+    } else {
+      throw createHttpError(400, '请输入你的名字或认领已有成员');
+    }
+
+    let joinMsg = null;
+    if (isNew) {
+      const now = Date.now();
+      joinMsg = {
+        id: uid(),
+        tripId,
+        senderType: 'system',
+        memberId: '',
+        senderName: '系统',
+        senderColor: '#64748b',
+        content: `欢迎「${boundMember.name}」加入出游团！`,
+        meta: null,
+        createdAt: now
+      };
+      await conn.query(
+        `INSERT INTO messages (id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at)
+         VALUES (?, ?, 'system', '', '系统', '#64748b', ?, NULL, ?)`,
+        [joinMsg.id, tripId, joinMsg.content, now]
+      );
     }
 
     await conn.commit();
     const trip = await getTripById(tripId);
-    return { trip, boundMemberId };
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-}
-
-async function addMember(tripId, name) {
-  const cleanName = String(name || '').trim();
-  if (!cleanName) throw createHttpError(400, '请输入成员昵称');
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
-    if (tripRows.length === 0) throw createHttpError(404, '行程不存在');
-
-    const [existing] = await conn.query(`SELECT id FROM members WHERE trip_id = ? AND name = ? LIMIT 1`, [
-      tripId,
-      cleanName
-    ]);
-    if (existing.length > 0) throw createHttpError(400, `成员「${cleanName}」已存在`);
-
-    const [[countRow]] = await conn.query(`SELECT COUNT(*) AS cnt FROM members WHERE trip_id = ?`, [tripId]);
-    const now = Date.now();
-    const member = {
-      id: uid(),
-      name: cleanName,
-      color: pickColor(Number(countRow.cnt || 0))
-    };
-
-    await conn.query(
-      `INSERT INTO members (id, trip_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)`,
-      [member.id, tripId, member.name, member.color, now]
-    );
-    await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
-
-    await conn.commit();
-    const trip = await getTripById(tripId);
-    return { member, trip };
+    return { trip, member: boundMember, isNew, joinMsg };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -493,22 +533,20 @@ async function removeMember(tripId, memberId) {
   try {
     await conn.beginTransaction();
     const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
-    if (tripRows.length === 0) throw createHttpError(404, '行程不存在');
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
 
     const [paidRows] = await conn.query(
       `SELECT id FROM expenses WHERE trip_id = ? AND payer_id = ? LIMIT 1`,
       [tripId, memberId]
     );
     if (paidRows.length > 0) {
-      throw createHttpError(400, '该成员仍有付款记录，请先修改或删除相关花费');
+      throw createHttpError(400, '该成员仍有付款记录，请先撤回相关账单');
     }
 
     await conn.query(`DELETE FROM members WHERE trip_id = ? AND id = ?`, [tripId, memberId]);
-
-    // 从各笔消费的参与分摊列表中移除该成员
     const [expRows] = await conn.query(`SELECT id, participant_ids FROM expenses WHERE trip_id = ?`, [tripId]);
     for (const row of expRows) {
-      const list = safeParseArray(row.participant_ids);
+      const list = safeParseJson(row.participant_ids, []);
       if (list.includes(memberId)) {
         const next = list.filter((id) => id !== memberId);
         await conn.query(`UPDATE expenses SET participant_ids = ? WHERE id = ?`, [
@@ -517,7 +555,6 @@ async function removeMember(tripId, memberId) {
         ]);
       }
     }
-
     await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [Date.now(), tripId]);
     await conn.commit();
     return getTripById(tripId);
@@ -529,6 +566,7 @@ async function removeMember(tripId, memberId) {
   }
 }
 
+// ---------- 花费与结清（由 AI 工具或卡片快捷操作调用） ----------
 async function createExpense(tripId, body = {}) {
   const title = String(body.title || '').trim();
   const amountCents = Math.round(Number(body.amountCents));
@@ -540,18 +578,18 @@ async function createExpense(tripId, body = {}) {
   try {
     await conn.beginTransaction();
     const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
-    if (tripRows.length === 0) throw createHttpError(404, '行程不存在');
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
 
     const now = Date.now();
     const record = {
       id: body.id || uid(),
-      title,
+      title: title.slice(0, 120),
       amountCents,
       payerId: body.payerId,
       participantIds: Array.isArray(body.participantIds) ? body.participantIds : [],
-      category: body.category || '其他',
-      date: body.date || '',
-      note: String(body.note || '').trim(),
+      category: String(body.category || '其他').slice(0, 32),
+      date: String(body.date || '').slice(0, 16),
+      note: String(body.note || '').trim().slice(0, 255),
       link: String(body.link || '').trim().slice(0, 1024)
     };
 
@@ -585,57 +623,15 @@ async function createExpense(tripId, body = {}) {
   }
 }
 
-async function updateExpense(tripId, expId, body = {}) {
-  const title = String(body.title || '').trim();
-  const amountCents = Math.round(Number(body.amountCents));
-  if (!title || !Number.isFinite(amountCents) || amountCents <= 0 || !body.payerId) {
-    throw createHttpError(400, '花费信息不完整或金额无效');
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
-    if (tripRows.length === 0) throw createHttpError(404, '行程不存在');
-
-    const [res] = await conn.query(
-      `UPDATE expenses
-       SET title = ?, amount_cents = ?, payer_id = ?, participant_ids = ?, category = ?, expense_date = ?, note = ?, link = ?
-       WHERE id = ? AND trip_id = ?`,
-      [
-        title,
-        amountCents,
-        body.payerId,
-        JSON.stringify(Array.isArray(body.participantIds) ? body.participantIds : []),
-        body.category || '其他',
-        body.date || '',
-        String(body.note || '').trim(),
-        String(body.link || '').trim().slice(0, 1024),
-        expId,
-        tripId
-      ]
-    );
-    if (res.affectedRows === 0) throw createHttpError(404, '该花费记录不存在');
-
-    await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [Date.now(), tripId]);
-    await conn.commit();
-    return getTripById(tripId);
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-}
-
 async function deleteExpense(tripId, expId) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
     const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
-    if (tripRows.length === 0) throw createHttpError(404, '行程不存在');
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
 
-    await conn.query(`DELETE FROM expenses WHERE id = ? AND trip_id = ?`, [expId, tripId]);
+    const [res] = await conn.query(`DELETE FROM expenses WHERE id = ? AND trip_id = ?`, [expId, tripId]);
+    if (res.affectedRows === 0) throw createHttpError(404, '未找到该笔花费记录');
     await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [Date.now(), tripId]);
     await conn.commit();
     return getTripById(tripId);
@@ -649,13 +645,13 @@ async function deleteExpense(tripId, expId) {
 
 async function setTransferSettled(tripId, key, settled) {
   const cleanKey = String(key || '').trim();
-  if (!cleanKey) throw createHttpError(400, '缺少转账 key');
+  if (!cleanKey) throw createHttpError(400, '缺少转账标识');
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
     const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
-    if (tripRows.length === 0) throw createHttpError(404, '行程不存在');
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
 
     const now = Date.now();
     if (settled) {
@@ -670,7 +666,6 @@ async function setTransferSettled(tripId, key, settled) {
         cleanKey
       ]);
     }
-
     await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
     await conn.commit();
     return getTripById(tripId);
@@ -682,8 +677,254 @@ async function setTransferSettled(tripId, key, settled) {
   }
 }
 
+// ---------- 聊天消息 ----------
+function normalizeMessageRow(r) {
+  return {
+    id: r.id,
+    tripId: r.trip_id,
+    senderType: r.sender_type,
+    memberId: r.member_id || '',
+    senderName: r.sender_name,
+    senderColor: r.sender_color || '#2563eb',
+    content: r.content || '',
+    meta: safeParseJson(r.meta_json, null),
+    createdAt: Number(r.created_at)
+  };
+}
+
+async function listMessages(tripId, limit = 120) {
+  const safeLimit = Math.min(Math.max(Number(limit) || 120, 1), 300);
+  const [rows] = await pool.query(
+    `SELECT * FROM (
+       SELECT id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at
+       FROM messages WHERE trip_id = ? ORDER BY created_at DESC LIMIT ?
+     ) sub ORDER BY created_at ASC`,
+    [tripId, safeLimit]
+  );
+  return rows.map(normalizeMessageRow);
+}
+
+async function listMessagesAfter(tripId, afterTimestamp, limit = 80) {
+  const [rows] = await pool.query(
+    `SELECT id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at
+     FROM messages WHERE trip_id = ? AND created_at > ? ORDER BY created_at ASC LIMIT ?`,
+    [tripId, Number(afterTimestamp) || 0, limit]
+  );
+  return rows.map(normalizeMessageRow);
+}
+
+async function addMessage(tripId, { senderType, memberId = '', senderName, senderColor = '#2563eb', content, meta = null }) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
+
+    const now = Date.now();
+    const msg = {
+      id: uid(),
+      tripId,
+      senderType,
+      memberId: String(memberId || ''),
+      senderName: String(senderName || '成员').slice(0, 64),
+      senderColor: String(senderColor || '#2563eb'),
+      content: String(content || ''),
+      meta,
+      createdAt: now
+    };
+
+    await conn.query(
+      `INSERT INTO messages (id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        msg.id,
+        tripId,
+        msg.senderType,
+        msg.memberId,
+        msg.senderName,
+        msg.senderColor,
+        msg.content,
+        meta ? JSON.stringify(meta) : null,
+        now
+      ]
+    );
+    await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
+    await conn.commit();
+    return msg;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+// ---------- 项目任务上下文（行程板 + 摘要） ----------
+async function updateItinerary(tripId, itineraryMd) {
+  const now = Date.now();
+  await pool.query(
+    `INSERT INTO trip_context (trip_id, itinerary_md, conversation_summary, last_summarized_at, updated_at)
+     VALUES (?, ?, '', 0, ?)
+     ON DUPLICATE KEY UPDATE itinerary_md = VALUES(itinerary_md), updated_at = VALUES(updated_at)`,
+    [tripId, String(itineraryMd || ''), now]
+  );
+  await pool.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
+  return getTripById(tripId);
+}
+
+async function updateConversationSummary(tripId, summaryText, lastSummarizedAt) {
+  const now = Date.now();
+  await pool.query(
+    `INSERT INTO trip_context (trip_id, itinerary_md, conversation_summary, last_summarized_at, updated_at)
+     VALUES (?, '', ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       conversation_summary = VALUES(conversation_summary),
+       last_summarized_at = VALUES(last_summarized_at),
+       updated_at = VALUES(updated_at)`,
+    [tripId, String(summaryText || ''), Number(lastSummarizedAt) || now, now]
+  );
+}
+
+// ---------- AI 管家配置 ----------
+function normalizeAiConfigRow(r) {
+  if (!r) return null;
+  return {
+    scope: r.scope,
+    botName: r.bot_name || 'AI出游管家',
+    provider: r.provider || 'deepseek',
+    baseUrl: r.base_url || 'https://api.deepseek.com/v1',
+    apiKey: r.api_key || '',
+    model: r.model || 'deepseek-chat',
+    systemPrompt: r.system_prompt || DEFAULT_SYSTEM_PROMPT,
+    searchProvider: r.search_provider || 'none',
+    searchApiKey: r.search_api_key || '',
+    temperature: Number(r.temperature ?? 0.7),
+    updatedAt: Number(r.updated_at || 0)
+  };
+}
+
+function sanitizeAiConfigForClient(cfg) {
+  if (!cfg) return null;
+  return {
+    scope: cfg.scope,
+    botName: cfg.botName,
+    provider: cfg.provider,
+    baseUrl: cfg.baseUrl,
+    hasApiKey: Boolean(cfg.apiKey),
+    apiKeyMasked: maskKey(cfg.apiKey),
+    model: cfg.model,
+    systemPrompt: cfg.systemPrompt,
+    searchProvider: cfg.searchProvider,
+    hasSearchApiKey: Boolean(cfg.searchApiKey),
+    searchApiKeyMasked: maskKey(cfg.searchApiKey),
+    temperature: cfg.temperature,
+    updatedAt: cfg.updatedAt
+  };
+}
+
+async function getRawAiConfig(scope = 'global') {
+  const [rows] = await pool.query(`SELECT * FROM ai_configs WHERE scope = ? LIMIT 1`, [scope]);
+  if (rows.length > 0) return normalizeAiConfigRow(rows[0]);
+  if (scope !== 'global') {
+    const [globalRows] = await pool.query(`SELECT * FROM ai_configs WHERE scope = 'global' LIMIT 1`);
+    if (globalRows.length > 0) return normalizeAiConfigRow(globalRows[0]);
+  }
+  return {
+    scope: 'global',
+    botName: 'AI出游管家',
+    provider: 'deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiKey: '',
+    model: 'deepseek-chat',
+    systemPrompt: DEFAULT_SYSTEM_PROMPT,
+    searchProvider: 'none',
+    searchApiKey: '',
+    temperature: 0.7,
+    updatedAt: 0
+  };
+}
+
+async function getEffectiveAiConfig(tripId) {
+  if (tripId) {
+    const [rows] = await pool.query(`SELECT * FROM ai_configs WHERE scope = ? LIMIT 1`, [tripId]);
+    if (rows.length > 0 && rows[0].api_key) {
+      return normalizeAiConfigRow(rows[0]);
+    }
+  }
+  return getRawAiConfig('global');
+}
+
+async function saveAiConfig(scope = 'global', body = {}) {
+  const existing = await getRawAiConfig(scope);
+  const nextApiKey =
+    body.clearApiKey
+      ? ''
+      : body.apiKey && String(body.apiKey).trim()
+        ? String(body.apiKey).trim()
+        : existing.scope === scope
+          ? existing.apiKey
+          : '';
+
+  const nextSearchKey =
+    body.clearSearchApiKey
+      ? ''
+      : body.searchApiKey && String(body.searchApiKey).trim()
+        ? String(body.searchApiKey).trim()
+        : existing.scope === scope
+          ? existing.searchApiKey
+          : '';
+
+  const botName = String(body.botName || existing.botName || 'AI出游管家').trim().slice(0, 64);
+  const provider = String(body.provider || existing.provider || 'deepseek').trim().slice(0, 32);
+  const baseUrl = String(body.baseUrl || existing.baseUrl || 'https://api.deepseek.com/v1')
+    .trim()
+    .replace(/\/+$/, '')
+    .slice(0, 255);
+  const model = String(body.model || existing.model || 'deepseek-chat').trim().slice(0, 100);
+  const systemPrompt = String(
+    body.systemPrompt !== undefined ? body.systemPrompt : existing.systemPrompt || DEFAULT_SYSTEM_PROMPT
+  ).trim();
+  const searchProvider = String(body.searchProvider || existing.searchProvider || 'none').trim().slice(0, 32);
+  const tempNum = Number(body.temperature ?? existing.temperature ?? 0.7);
+  const temperature = Number.isFinite(tempNum) ? Math.min(Math.max(tempNum, 0), 2) : 0.7;
+  const now = Date.now();
+
+  await pool.query(
+    `INSERT INTO ai_configs
+      (scope, bot_name, provider, base_url, api_key, model, system_prompt, search_provider, search_api_key, temperature, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       bot_name = VALUES(bot_name),
+       provider = VALUES(provider),
+       base_url = VALUES(base_url),
+       api_key = VALUES(api_key),
+       model = VALUES(model),
+       system_prompt = VALUES(system_prompt),
+       search_provider = VALUES(search_provider),
+       search_api_key = VALUES(search_api_key),
+       temperature = VALUES(temperature),
+       updated_at = VALUES(updated_at)`,
+    [
+      scope,
+      botName,
+      provider,
+      baseUrl,
+      nextApiKey,
+      model,
+      systemPrompt,
+      searchProvider,
+      nextSearchKey,
+      temperature,
+      now
+    ]
+  );
+
+  return getRawAiConfig(scope);
+}
+
 module.exports = {
   DB_CONFIG,
+  DEFAULT_SYSTEM_PROMPT,
   initDatabase,
   listTrips,
   getTripById,
@@ -692,10 +933,17 @@ module.exports = {
   renameTrip,
   deleteTrip,
   joinTrip,
-  addMember,
   removeMember,
   createExpense,
-  updateExpense,
   deleteExpense,
-  setTransferSettled
+  setTransferSettled,
+  listMessages,
+  listMessagesAfter,
+  addMessage,
+  updateItinerary,
+  updateConversationSummary,
+  getRawAiConfig,
+  getEffectiveAiConfig,
+  saveAiConfig,
+  sanitizeAiConfigForClient
 };
