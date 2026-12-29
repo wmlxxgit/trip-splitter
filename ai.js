@@ -73,22 +73,251 @@ function shouldInvokeAi(content, forceAi, botName = 'AI出游管家') {
   return pattern.test(text);
 }
 
-// ---------- 可选联网搜索 ----------
-async function runWebSearch(query, provider, apiKey) {
-  if (!apiKey || provider === 'none') {
-    return { ok: false, message: '未配置联网搜索 API Key' };
+// ---------- 联网搜索与网页抓取工具 ----------
+const SEARCH_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function stripHtmlTags(str) {
+  return decodeHtmlEntities(
+    String(str || '')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 9000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function searchSo360(query, limit = 6) {
+  const url = `https://www.so.com/s?q=${encodeURIComponent(query)}`;
+  const res = await fetchWithTimeout(url, {
+    headers: {
+      'User-Agent': SEARCH_UA,
+      'Accept-Language': 'zh-CN,zh;q=0.9'
+    }
+  });
+  if (!res.ok) return [];
+  const html = await res.text();
+  const items = [];
+  const regex =
+    /<h3[^>]*class="[^"]*res-title[^"]*"[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<\/h3>([\s\S]{0,1200})/gi;
+  let match;
+  while ((match = regex.exec(html)) !== null && items.length < limit) {
+    const mdUrl = match[0].match(/data-mdurl="([^"]+)"/i);
+    const link = decodeHtmlEntities(mdUrl ? mdUrl[1] : match[1]);
+    const title = stripHtmlTags(match[2]);
+    const snippetBlock = match[3].split(/<li\s/i)[0];
+    const snippet = stripHtmlTags(snippetBlock).slice(0, 280);
+    if (title && /^https?:\/\//i.test(link)) {
+      items.push({ title, url: link, snippet, source: '360搜索' });
+    }
+  }
+  return items;
+}
+
+async function searchBingRss(query, limit = 6) {
+  const url = `https://cn.bing.com/search?q=${encodeURIComponent(query)}&format=rss`;
+  const res = await fetchWithTimeout(url, {
+    headers: {
+      'User-Agent': SEARCH_UA,
+      'Accept-Language': 'zh-CN,zh;q=0.9'
+    }
+  });
+  if (!res.ok) return [];
+  const xml = await res.text();
+  const items = [];
+  const blocks = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+  for (const b of blocks) {
+    if (items.length >= limit) break;
+    const t = b.match(/<title>([\s\S]*?)<\/title>/i);
+    const l = b.match(/<link>([\s\S]*?)<\/link>/i);
+    const d = b.match(/<description>([\s\S]*?)<\/description>/i);
+    const title = stripHtmlTags(t ? t[1] : '');
+    const link = decodeHtmlEntities(l ? l[1].trim() : '');
+    const snippet = stripHtmlTags(d ? d[1] : '').slice(0, 280);
+    if (title && /^https?:\/\//i.test(link)) {
+      items.push({ title, url: link, snippet, source: '必应' });
+    }
+  }
+  return items;
+}
+
+async function runBuiltinSearch(query, limit = 6) {
+  const settled = await Promise.allSettled([searchSo360(query, limit), searchBingRss(query, limit)]);
+  const merged = [];
+  const seen = new Set();
+  for (const s of settled) {
+    if (s.status !== 'fulfilled') continue;
+    for (const item of s.value) {
+      const key = item.url.replace(/\/+$/, '').toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(item);
+      }
+      if (merged.length >= limit) break;
+    }
+    if (merged.length >= limit) break;
+  }
+  return merged;
+}
+
+function isPrivateOrBlockedHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (h === '::1' || h.startsWith('[::1]') || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80')) {
+    return true;
+  }
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
+async function fetchWebpageText(rawUrl) {
+  let u;
+  try {
+    u = new URL(String(rawUrl || '').trim());
+  } catch (_) {
+    return { ok: false, message: '网页链接格式无效' };
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    return { ok: false, message: '仅支持 http/https 链接' };
+  }
+  if (isPrivateOrBlockedHost(u.hostname)) {
+    return { ok: false, message: '出于安全限制，禁止抓取内网或本机地址' };
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      u.href,
+      {
+        headers: {
+          'User-Agent': SEARCH_UA,
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8'
+        },
+        redirect: 'follow'
+      },
+      9000
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        url: u.href,
+        message: `该网站返回 HTTP ${res.status}（可能开启了登录校验或反爬保护，建议成员直接点开原链接查看）`
+      };
+    }
+    const html = await res.text();
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const descMatch = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
+    const title = stripHtmlTags(titleMatch ? titleMatch[1] : '');
+    const description = stripHtmlTags(descMatch ? descMatch[1] : '');
+    const bodyText = stripHtmlTags(html).slice(0, 3200);
+    return {
+      ok: true,
+      url: res.url || u.href,
+      title,
+      description,
+      excerpt: bodyText
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      url: u.href,
+      message: `抓取失败：${err.message || '请求超时或目标站点拒绝访问'}`
+    };
+  }
+}
+
+function buildHotelCompareLinks(hotelName, city = '', checkIn = '', checkOut = '') {
+  const kw = [city, hotelName].filter(Boolean).join(' ').trim() || hotelName || city;
+  const encKw = encodeURIComponent(kw);
+  const encCity = encodeURIComponent(city || hotelName || '');
+  const ctripDates =
+    checkIn && checkOut
+      ? `&checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`
+      : '';
+  const qunarDates =
+    checkIn && checkOut
+      ? `&checkInDate=${encodeURIComponent(checkIn)}&checkOutDate=${encodeURIComponent(checkOut)}`
+      : '';
+
+  return [
+    {
+      platform: '美团',
+      url: `https://i.meituan.com/s/${encKw}`
+    },
+    {
+      platform: '携程',
+      url: `https://m.ctrip.com/webapp/hotel/?keyword=${encKw}${ctripDates}`
+    },
+    {
+      platform: '去哪儿',
+      url: `https://touch.qunar.com/hotel/hotellist?city=${encCity}&keywords=${encKw}${qunarDates}`
+    },
+    {
+      platform: '高德地图',
+      url: `https://ditu.amap.com/search?query=${encKw}`
+    }
+  ];
+}
+
+function isSearchEnabled(cfg) {
+  const p = String((cfg && cfg.searchProvider) || 'builtin').toLowerCase();
+  if (p === 'off') return false;
+  if (p === 'builtin' || p === 'none') return true;
+  return Boolean(cfg && cfg.searchApiKey);
+}
+
+async function runWebSearch(query, provider, apiKey, limit = 6) {
   const cleanQuery = String(query || '').trim();
   if (!cleanQuery) return { ok: false, message: '搜索词为空' };
 
-  if (provider === 'tavily') {
-    const res = await fetch('https://api.tavily.com/search', {
+  const effectiveProvider =
+    !provider || provider === 'none' || (provider !== 'builtin' && provider !== 'off' && !apiKey)
+      ? 'builtin'
+      : provider;
+
+  if (effectiveProvider === 'off') {
+    return { ok: false, message: '管理员已关闭联网搜索功能' };
+  }
+
+  if (effectiveProvider === 'tavily') {
+    const res = await fetchWithTimeout('https://api.tavily.com/search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         api_key: apiKey,
         query: cleanQuery,
-        max_results: 5,
+        max_results: limit,
         search_depth: 'basic'
       })
     });
@@ -97,13 +326,14 @@ async function runWebSearch(query, provider, apiKey) {
     const items = (data.results || []).map((r) => ({
       title: r.title,
       url: r.url,
-      snippet: String(r.content || '').slice(0, 320)
+      snippet: String(r.content || '').slice(0, 340),
+      source: 'Tavily'
     }));
-    return { ok: true, results: items };
+    return { ok: true, provider: 'tavily', results: items };
   }
 
-  if (provider === 'bocha') {
-    const res = await fetch('https://api.bochaai.com/v1/web-search', {
+  if (effectiveProvider === 'bocha') {
+    const res = await fetchWithTimeout('https://api.bochaai.com/v1/web-search', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -112,7 +342,7 @@ async function runWebSearch(query, provider, apiKey) {
       body: JSON.stringify({
         query: cleanQuery,
         summary: true,
-        count: 5
+        count: limit
       })
     });
     if (!res.ok) throw new Error(`博查搜索失败 (${res.status})`);
@@ -121,12 +351,68 @@ async function runWebSearch(query, provider, apiKey) {
     const items = pages.map((r) => ({
       title: r.name,
       url: r.url,
-      snippet: String(r.summary || r.snippet || '').slice(0, 320)
+      snippet: String(r.summary || r.snippet || '').slice(0, 340),
+      source: '博查搜索'
     }));
-    return { ok: true, results: items };
+    return { ok: true, provider: 'bocha', results: items };
   }
 
-  return { ok: false, message: `不支持的搜索服务: ${provider}` };
+  if (effectiveProvider === 'serpapi') {
+    const u = `https://serpapi.com/search.json?engine=google&hl=zh-cn&gl=cn&num=${limit}&q=${encodeURIComponent(cleanQuery)}&api_key=${encodeURIComponent(apiKey)}`;
+    const res = await fetchWithTimeout(u);
+    if (!res.ok) throw new Error(`SerpAPI 搜索失败 (${res.status})`);
+    const data = await res.json();
+    const items = (data.organic_results || []).slice(0, limit).map((r) => ({
+      title: r.title,
+      url: r.link,
+      snippet: String(r.snippet || '').slice(0, 340),
+      source: 'Google'
+    }));
+    return { ok: true, provider: 'serpapi', results: items };
+  }
+
+  // 默认 builtin：360搜索 + 必应 RSS 免费双引擎并发
+  const items = await runBuiltinSearch(cleanQuery, limit);
+  return {
+    ok: true,
+    provider: 'builtin',
+    results: items,
+    note:
+      items.length === 0
+        ? '当前免费搜索源未返回结果，可在管理员「AI配置」中切换博查搜索/Tavily/SerpAPI 获得更稳定结果。'
+        : undefined
+  };
+}
+
+async function runSerpApiHotels({ destination, keyword, checkIn, checkOut, adults = 2 }, apiKey) {
+  const q = [destination, keyword, '酒店'].filter(Boolean).join(' ');
+  const params = new URLSearchParams({
+    engine: 'google_hotels',
+    q,
+    hl: 'zh-cn',
+    gl: 'cn',
+    currency: 'CNY',
+    adults: String(adults || 2),
+    api_key: apiKey
+  });
+  if (checkIn) params.set('check_in_date', checkIn);
+  if (checkOut) params.set('check_out_date', checkOut);
+
+  const res = await fetchWithTimeout(`https://serpapi.com/search.json?${params.toString()}`, {}, 12000);
+  if (!res.ok) throw new Error(`SerpAPI Hotels 查询失败 (${res.status})`);
+  const data = await res.json();
+  const props = (data.properties || []).slice(0, 6);
+  return props.map((p) => ({
+    name: p.name || '未命名酒店',
+    priceRange:
+      (p.rate_per_night && p.rate_per_night.lowest) ||
+      (p.total_rate && p.total_rate.lowest) ||
+      '请点击比价查看实时价',
+    rating: p.overall_rating ? `${p.overall_rating}分（${p.reviews || 0}条评价）` : '',
+    highlights: [p.hotel_class, p.description, ...(p.amenities || []).slice(0, 3)].filter(Boolean).join(' · '),
+    sourceUrl: p.link || '',
+    links: buildHotelCompareLinks(p.name, destination, checkIn, checkOut)
+  }));
 }
 
 // ---------- 定义 AI 工具（OpenAI Function Calling） ----------
@@ -211,21 +497,90 @@ function buildTools(cfg) {
     }
   ];
 
-  if (cfg.searchProvider && cfg.searchProvider !== 'none' && cfg.searchApiKey) {
-    tools.push({
-      type: 'function',
-      function: {
-        name: 'web_search',
-        description: '实时联网搜索旅游攻略、景点开放时间、门票价格、交通路线、酒店或美食推荐。',
-        parameters: {
-          type: 'object',
-          properties: {
-            query: { type: 'string', description: '简洁具体的中文搜索关键词' }
-          },
-          required: ['query']
+  if (isSearchEnabled(cfg)) {
+    tools.push(
+      {
+        type: 'function',
+        function: {
+          name: 'web_search',
+          description:
+            '实时联网搜索旅游攻略、景点开放时间、门票价格、交通路线、天气或美食推荐。遇到实时信息务必优先调用本工具。',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: '简洁具体的中文搜索关键词' }
+            },
+            required: ['query']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'search_hotels',
+          description:
+            '联网搜索指定城市/地标周边的酒店或民宿推荐、参考价格区间与点评（覆盖携程/美团/去哪儿/Booking公开信息）。查到具体酒店后，请继续调用 show_hotel_cards 展示多平台一键比价卡片。',
+          parameters: {
+            type: 'object',
+            properties: {
+              destination: { type: 'string', description: '城市或景区地标，如：杭州西湖、三亚海棠湾、成都春熙路' },
+              keyword: { type: 'string', description: '酒店名称、品牌或偏好（可选），如：亚朵、亲子、江景、民宿' },
+              check_in: { type: 'string', description: '入住日期 YYYY-MM-DD（可选）' },
+              check_out: { type: 'string', description: '离店日期 YYYY-MM-DD（可选）' },
+              budget: { type: 'string', description: '预算范围（可选），如：300-500元/晚' }
+            },
+            required: ['destination']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'show_hotel_cards',
+          description:
+            '在群聊消息下方渲染「酒店比价卡片」，系统会自动为每家酒店生成美团、携程、去哪儿、高德地图的一键查实时价直达按钮。',
+          parameters: {
+            type: 'object',
+            properties: {
+              destination: { type: 'string', description: '城市或地标名' },
+              check_in: { type: 'string', description: '入住日期 YYYY-MM-DD（可选）' },
+              check_out: { type: 'string', description: '离店日期 YYYY-MM-DD（可选）' },
+              hotels: {
+                type: 'array',
+                description: '推荐的 1~5 家酒店列表',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string', description: '酒店完整名称' },
+                    price_range: { type: 'string', description: '联网查到的参考价区间，如：约 ¥380~520/晚（实时含券价以平台为准）' },
+                    rating: { type: 'string', description: '评分或口碑亮点，如：4.8分' },
+                    highlights: { type: 'string', description: '位置、交通、房型或避坑亮点（简洁 1 句话）' },
+                    source_url: { type: 'string', description: '搜索结果里的参考来源 URL（可选）' }
+                  },
+                  required: ['name']
+                }
+              }
+            },
+            required: ['destination', 'hotels']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'fetch_webpage',
+          description:
+            '读取指定公开网页链接（如攻略文章、携程/Booking酒店页面或群友粘贴的分享链接）的标题与正文摘要。',
+          parameters: {
+            type: 'object',
+            properties: {
+              url: { type: 'string', description: '完整 http/https 网址' }
+            },
+            required: ['url']
+          }
         }
       }
-    });
+    );
   }
 
   return tools;
@@ -436,7 +791,151 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
   }
 
   if (toolName === 'web_search') {
-    return runWebSearch(args.query, cfg.searchProvider, cfg.searchApiKey);
+    return runWebSearch(args.query, cfg.searchProvider, cfg.searchApiKey, 6);
+  }
+
+  if (toolName === 'fetch_webpage') {
+    return fetchWebpageText(args.url);
+  }
+
+  if (toolName === 'search_hotels') {
+    const destination = String(args.destination || '').trim();
+    const keyword = String(args.keyword || '').trim();
+    const checkIn = String(args.check_in || '').trim();
+    const checkOut = String(args.check_out || '').trim();
+    const budget = String(args.budget || '').trim();
+    if (!destination) return { ok: false, error: '请提供目的地城市或地标' };
+
+    // 如果配置了 SerpAPI，优先调用 Google Hotels 结构化实时酒店价格接口
+    if (cfg.searchProvider === 'serpapi' && cfg.searchApiKey) {
+      try {
+        const structured = await runSerpApiHotels(
+          { destination, keyword, checkIn, checkOut },
+          cfg.searchApiKey
+        );
+        if (structured.length > 0) {
+          cards.push({
+            type: 'hotels',
+            destination,
+            checkIn,
+            checkOut,
+            isFallback: false,
+            hotels: structured
+          });
+          return {
+            ok: true,
+            provider: 'serpapi_google_hotels',
+            destination,
+            checkIn,
+            checkOut,
+            hotels: structured.map((h) => ({
+              name: h.name,
+              priceRange: h.priceRange,
+              rating: h.rating,
+              highlights: h.highlights
+            })),
+            note: '已直接生成带实时参考价与多平台比价按钮的酒店卡片，请用简洁清晰的话给群友做对比推荐。'
+          };
+        }
+      } catch (_) {
+        // 回退通用联网搜索
+      }
+    }
+
+    const q1 = [destination, keyword, budget, '酒店 价格 预订 携程 美团'].filter(Boolean).join(' ');
+    const q2 = [destination, keyword, '酒店推荐 多少钱一晚 位置 评价'].filter(Boolean).join(' ');
+    const [r1, r2] = await Promise.allSettled([
+      runWebSearch(q1, cfg.searchProvider, cfg.searchApiKey, 5),
+      runWebSearch(q2, cfg.searchProvider, cfg.searchApiKey, 5)
+    ]);
+
+    const merged = [];
+    const seen = new Set();
+    for (const r of [r1, r2]) {
+      if (r.status === 'fulfilled' && r.value && Array.isArray(r.value.results)) {
+        for (const item of r.value.results) {
+          const key = String(item.url || '').toLowerCase();
+          if (key && !seen.has(key)) {
+            seen.add(key);
+            merged.push(item);
+          }
+        }
+      }
+    }
+
+    // 先挂一个目的地多平台比价保底卡片（若 AI 随后调用 show_hotel_cards 会自动替换为具体酒店卡片）
+    cards.push({
+      type: 'hotels',
+      destination,
+      checkIn,
+      checkOut,
+      isFallback: true,
+      hotels: [
+        {
+          name: `${destination}${keyword ? ' · ' + keyword : ''} 周边酒店实时比价`,
+          priceRange: budget ? `目标预算 ${budget}` : '点击下方平台查看当下含券实时价',
+          rating: '',
+          highlights: '美团 / 携程 / 去哪儿实时房态与会员券价动态波动，一键直达核价最准确',
+          sourceUrl: '',
+          links: buildHotelCompareLinks(keyword || '酒店', destination, checkIn, checkOut)
+        }
+      ]
+    });
+
+    return {
+      ok: true,
+      destination,
+      keyword,
+      checkIn,
+      checkOut,
+      searchResults: merged.slice(0, 8),
+      compareTip:
+        '请结合以上搜索结果提炼 2~4 家合适酒店的名称、参考价区间与位置亮点，并调用 show_hotel_cards 为每家酒店生成美团/携程/去哪儿/高德一键核价卡片。务必注明参考价仅供参考，实际含券价以跳转平台为准。'
+    };
+  }
+
+  if (toolName === 'show_hotel_cards') {
+    const destination = String(args.destination || '').trim();
+    const checkIn = String(args.check_in || '').trim();
+    const checkOut = String(args.check_out || '').trim();
+    const list = Array.isArray(args.hotels) ? args.hotels.slice(0, 5) : [];
+    if (list.length === 0) return { ok: false, error: '至少需要提供 1 家酒店' };
+
+    const normalized = list
+      .filter((h) => h && String(h.name || '').trim())
+      .map((h) => {
+        const name = String(h.name).trim();
+        return {
+          name,
+          priceRange: String(h.price_range || '点击平台查看实时价').trim(),
+          rating: String(h.rating || '').trim(),
+          highlights: String(h.highlights || '').trim(),
+          sourceUrl: String(h.source_url || '').trim(),
+          links: buildHotelCompareLinks(name, destination, checkIn, checkOut)
+        };
+      });
+
+    // 移除之前的保底酒店卡，替换为具体的推荐酒店比价卡
+    for (let i = cards.length - 1; i >= 0; i--) {
+      if (cards[i].type === 'hotels' && cards[i].isFallback) {
+        cards.splice(i, 1);
+      }
+    }
+
+    cards.push({
+      type: 'hotels',
+      destination,
+      checkIn,
+      checkOut,
+      isFallback: false,
+      hotels: normalized
+    });
+
+    return {
+      ok: true,
+      renderedCount: normalized.length,
+      message: '已生成带美团/携程/去哪儿/高德一键比价按钮的酒店卡片'
+    };
   }
 
   return { ok: false, error: '未知工具: ' + toolName };
@@ -654,10 +1153,13 @@ async function handleAiReply(tripId, triggerMessage) {
       delete_expense: '正在撤回指定账单...',
       get_settlement_summary: '正在精确核算每人均摊与转账方案...',
       update_itinerary: '正在更新右侧行程攻略板...',
-      web_search: '正在联网搜索最新攻略与路线...'
+      web_search: '正在实时联网搜索最新攻略与信息...',
+      search_hotels: '正在联网搜索酒店信息与参考房价...',
+      show_hotel_cards: '正在生成美团/携程/去哪儿比价直达卡片...',
+      fetch_webpage: '正在读取网页链接详情...'
     };
 
-    for (let round = 0; round < 4; round++) {
+    for (let round = 0; round < 5; round++) {
       let streamedAny = false;
       const result = await streamChatCompletion(cfg, llmMessages, tools, (delta) => {
         streamedAny = true;
@@ -779,5 +1281,8 @@ module.exports = {
   AI_PRESETS,
   shouldInvokeAi,
   handleAiReply,
-  testAiConnection
+  testAiConnection,
+  runWebSearch,
+  fetchWebpageText,
+  buildHotelCompareLinks
 };

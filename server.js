@@ -143,6 +143,24 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, result);
   }
 
+  if (pathname === '/api/ai-config/test-search' && method === 'POST') {
+    auth.requireAdmin(req);
+    const body = await readJsonBody(req);
+    const saved = await db.getRawAiConfig(body.scope || 'global');
+    const provider = String(body.searchProvider || saved.searchProvider || 'builtin').trim();
+    const apiKey = String(body.searchApiKey || '').trim() || saved.searchApiKey;
+    const start = Date.now();
+    const result = await ai.runWebSearch('杭州西湖 酒店 价格', provider, apiKey, 3);
+    return sendJson(res, 200, {
+      ok: Boolean(result.ok),
+      provider: result.provider || provider,
+      count: Array.isArray(result.results) ? result.results.length : 0,
+      sampleTitle: result.results && result.results[0] ? result.results[0].title : '',
+      latencyMs: Date.now() - start,
+      message: result.message || result.note || ''
+    });
+  }
+
   // ---------- 出游团列表与创建（仅管理员） ----------
   if (pathname === '/api/trips' && method === 'GET') {
     auth.requireAdmin(req);
@@ -155,7 +173,9 @@ async function handleApi(req, res, urlObj) {
     const body = await readJsonBody(req);
     const { trip, boundMemberId } = await db.createTrip({
       name: body.name,
-      creatorName: body.creatorName
+      creatorName: body.creatorName,
+      creatorColor: body.creatorColor,
+      creatorAvatar: body.creatorAvatar
     });
     return sendJson(res, 201, {
       ok: true,
@@ -238,15 +258,25 @@ async function handleApi(req, res, urlObj) {
     }
   }
 
-  // ---------- 管理员移除成员 ----------
-  const memberDelMatch = pathname.match(/^\/api\/trips\/([^/]+)\/members\/([^/]+)$/);
-  if (memberDelMatch && method === 'DELETE') {
-    auth.requireAdmin(req);
-    const tripId = decodeURIComponent(memberDelMatch[1]);
-    const memberId = decodeURIComponent(memberDelMatch[2]);
-    const trip = await db.removeMember(tripId, memberId);
-    sse.broadcast(tripId, 'context_update', { trip, settlement: computeSettlement(trip) });
-    return sendJson(res, 200, { ok: true, trip, settlement: computeSettlement(trip) });
+  // ---------- 修改成员资料（名字 / 头像 / 配色）与管理员移除成员 ----------
+  const memberItemMatch = pathname.match(/^\/api\/trips\/([^/]+)\/members\/([^/]+)$/);
+  if (memberItemMatch) {
+    const tripId = decodeURIComponent(memberItemMatch[1]);
+    const memberId = decodeURIComponent(memberItemMatch[2]);
+    if (method === 'PATCH') {
+      const body = await readJsonBody(req);
+      const { trip, member } = await db.updateMemberProfile(tripId, memberId, body);
+      const settlement = computeSettlement(trip);
+      sse.broadcast(tripId, 'member_updated', { member });
+      sse.broadcast(tripId, 'context_update', { trip, settlement });
+      return sendJson(res, 200, { ok: true, trip, member, settlement });
+    }
+    if (method === 'DELETE') {
+      auth.requireAdmin(req);
+      const trip = await db.removeMember(tripId, memberId);
+      sse.broadcast(tripId, 'context_update', { trip, settlement: computeSettlement(trip) });
+      return sendJson(res, 200, { ok: true, trip, settlement: computeSettlement(trip) });
+    }
   }
 
   // ---------- SSE 群聊实时事件流 ----------
@@ -293,6 +323,7 @@ async function handleApi(req, res, urlObj) {
       memberId: member.id,
       senderName: member.name,
       senderColor: member.color,
+      senderAvatar: member.avatar || '',
       content,
       meta: body.askAi ? { askAi: true } : null
     });

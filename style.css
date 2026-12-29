@@ -226,6 +226,20 @@ textarea:focus {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
+  overflow: hidden;
+  user-select: none;
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.avatar-emoji {
+  font-size: 17px;
+  line-height: 1;
 }
 
 .avatar-sm {
@@ -234,8 +248,53 @@ textarea:focus {
   font-size: 11px;
 }
 
+.avatar-sm.avatar-emoji {
+  font-size: 14px;
+}
+
+.avatar-lg {
+  width: 64px;
+  height: 64px;
+  font-size: 26px;
+}
+
+.avatar-lg.avatar-emoji {
+  font-size: 34px;
+}
+
 .avatar-ai {
   background: linear-gradient(135deg, #2563eb, #7c3aed);
+}
+
+.profile-trigger {
+  padding: 2px;
+  border-radius: 999px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, transform 0.1s ease;
+}
+
+.profile-trigger:hover {
+  border-color: var(--primary);
+}
+
+.profile-trigger:active {
+  transform: scale(0.95);
+}
+
+.profile-trigger .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+}
+
+.profile-trigger .avatar.avatar-emoji {
+  font-size: 15px;
 }
 
 /* ---------- 欢迎/受邀着陆页 ---------- */
@@ -827,6 +886,116 @@ textarea:focus {
   border-left: 4px solid var(--primary);
 }
 
+.action-card-hotel {
+  border-left: 4px solid #f59e0b;
+}
+
+.hotel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.hotel-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hotel-item-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.hotel-item-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.hotel-item-price {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.hotel-item-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.hotel-compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.compare-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: opacity 0.12s ease, transform 0.08s ease;
+}
+
+.compare-btn:active {
+  transform: scale(0.96);
+}
+
+.compare-btn.plat-meituan {
+  background: #fef9c3;
+  border-color: #fde047;
+  color: #854d0e;
+}
+
+.compare-btn.plat-ctrip {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.compare-btn.plat-qunar {
+  background: #ecfeff;
+  border-color: #a5f3fc;
+  color: #0e7490;
+}
+
+.compare-btn.plat-amap {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.compare-btn.plat-source {
+  background: #fff;
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+.hotel-disclaimer {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .action-card-head {
   display: flex;
   align-items: center;
@@ -1269,6 +1438,17 @@ textarea:focus {
   border: 1px solid #fecaca;
 }
 
+.search-tip {
+  margin: -6px 0 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
 .modal-foot {
   display: flex;
   justify-content: flex-end;
@@ -1278,11 +1458,100 @@ textarea:focus {
 
 .modal-foot.between {
   justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
+.foot-left,
 .foot-right {
   display: flex;
   gap: 8px;
+}
+
+/* 个人资料（修改名字与头像）弹窗 */
+.profile-preview-box {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.profile-preview-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.profile-preview-name {
+  font-size: 16px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.upload-label {
+  cursor: pointer;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.emoji-opt {
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  font-size: 20px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.emoji-opt:hover {
+  background: var(--primary-soft);
+}
+
+.emoji-opt.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.color-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.color-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.color-dot.active {
+  border-color: #0f172a;
+  transform: scale(1.15);
+  box-shadow: 0 0 0 2px #fff inset;
 }
 
 /* Toast */
@@ -1602,10 +1871,21 @@ textarea:focus {
     align-items: stretch;
   }
 
+  .modal-foot.between .foot-left,
   .modal-foot.between .foot-right {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+  }
+
+  .emoji-grid {
+    grid-template-columns: repeat(7, 1fr);
+    gap: 5px;
+  }
+
+  .emoji-opt {
+    height: 36px;
+    font-size: 18px;
   }
 
   /* Toast 抬高避免遮挡手机底部输入框 */

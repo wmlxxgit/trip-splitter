@@ -106,6 +106,7 @@
         </div>
 
         <div class="chat-header-right">
+          <button id="myProfileBtn" class="profile-trigger hidden" type="button" title="修改我的名字与头像" aria-label="修改我的名字与头像"></button>
           <button id="copyInviteBtn" class="btn btn-primary btn-sm" type="button">
             <span class="desktop-label">邀请好友</span>
             <span class="mobile-label">邀请</span>
@@ -125,6 +126,7 @@
       <footer class="composer-wrap">
         <!-- 快捷指令胶囊 -->
         <div class="quick-prompts">
+          <button class="quick-chip" type="button" data-quick="hotel">🏨 查酒店比价</button>
           <button class="quick-chip" type="button" data-quick="plan">📍 查路线攻略</button>
           <button class="quick-chip" type="button" data-quick="expense">💰 帮我记一笔</button>
           <button class="quick-chip" type="button" data-quick="settle">🧾 汇总结算</button>
@@ -305,11 +307,13 @@
 
       <div class="grid-2">
         <div class="field">
-          <label for="aiSearchProvider">联网搜索攻略（可选）</label>
+          <label for="aiSearchProvider">联网搜索 &amp; 酒店比价引擎</label>
           <select id="aiSearchProvider">
-            <option value="none">关闭（仅使用大模型自身知识）</option>
-            <option value="bocha">博查搜索 Bocha（国内查攻略推荐）</option>
-            <option value="tavily">Tavily Search</option>
+            <option value="builtin">内置免费联网（免 Key，360+必应双源）</option>
+            <option value="bocha">博查搜索 Bocha（国内查攻略/酒店最强）</option>
+            <option value="tavily">Tavily Search（国际综合搜索）</option>
+            <option value="serpapi">SerpAPI（含 Google Hotels 实时房价）</option>
+            <option value="off">关闭联网搜索</option>
           </select>
         </div>
         <div class="field" id="aiSearchKeyField">
@@ -320,6 +324,10 @@
           <input id="aiSearchApiKey" type="password" placeholder="留空保持不变" />
         </div>
       </div>
+
+      <p class="search-tip">
+        默认「内置免费联网」即可联网查攻略与酒店参考价，并自动附带美团/携程/去哪儿一键直达比价卡片；如需更全摘要或结构化实时房价，可切换博查搜索或 SerpAPI。
+      </p>
 
       <div class="field">
         <div class="label-row">
@@ -332,11 +340,58 @@
       <div id="aiTestResult" class="test-result hidden"></div>
 
       <div class="modal-foot between">
-        <button id="testAiBtn" class="btn btn-ghost" type="button">测试连通性</button>
+        <div class="foot-left">
+          <button id="testAiBtn" class="btn btn-ghost" type="button">测试模型</button>
+          <button id="testSearchBtn" class="btn btn-ghost" type="button">测试联网</button>
+        </div>
         <div class="foot-right">
           <button id="aiConfigCancel" class="btn btn-ghost" type="button">取消</button>
           <button class="btn btn-primary" type="submit">保存配置</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 修改个人名字与头像弹窗 -->
+  <dialog id="profileModal" class="modal">
+    <form id="profileForm" method="dialog" class="modal-body">
+      <div class="modal-head">
+        <h3>修改名字与头像</h3>
+        <button id="profileClose" class="icon-btn" type="button">×</button>
+      </div>
+
+      <div class="profile-preview-box">
+        <div id="profileAvatarPreview"></div>
+        <div class="profile-preview-actions">
+          <div id="profileNamePreview" class="profile-preview-name">我的名字</div>
+          <div class="profile-upload-row">
+            <label class="btn btn-primary btn-xs upload-label">
+              📷 上传照片
+              <input id="profileAvatarFile" type="file" accept="image/*" class="hidden" />
+            </label>
+            <button id="profileResetAvatarBtn" class="btn btn-ghost btn-xs" type="button">用文字头像</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="profileNameInput">群聊昵称</label>
+        <input id="profileNameInput" type="text" maxlength="20" placeholder="输入你的名字" required />
+      </div>
+
+      <div class="field">
+        <label>或挑选一个出游趣味头像</label>
+        <div id="profileEmojiBar" class="emoji-grid"></div>
+      </div>
+
+      <div class="field">
+        <label>头像背景色</label>
+        <div id="profileColorBar" class="color-bar"></div>
+      </div>
+
+      <div class="modal-foot">
+        <button id="profileCancel" class="btn btn-ghost" type="button">取消</button>
+        <button class="btn btn-primary" type="submit">保存修改</button>
       </div>
     </form>
   </dialog>

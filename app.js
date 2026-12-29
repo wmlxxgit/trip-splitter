@@ -1,6 +1,8 @@
 (() => {
   const STORAGE_PROFILE = 'ai_trip_profile_v1';
   const STORAGE_ADMIN_TOKEN = 'ai_trip_admin_token_v1';
+  const AVATAR_EMOJIS = ['🧭', '🏔️', '🏖️', '🚗', '🏕️', '🍜', '📸', '🎒', '🐼', '🦊', '🐱', '🐶', '🌸', '⚡'];
+  const AVATAR_COLORS = ['#2563eb', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#4f46e5'];
 
   // ---------- 基础工具 ----------
   const escapeHtml = (str) =>
@@ -10,6 +12,49 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+
+  function renderAvatarHtml(name, color = '#2563eb', avatar = '', extraClass = '') {
+    const safeColor = /^#[0-9a-fA-F]{6}$/.test(String(color || '')) ? color : '#2563eb';
+    const cls = extraClass ? ` ${extraClass}` : '';
+    const av = String(avatar || '').trim();
+    if (av.startsWith('data:image/')) {
+      return `<span class="avatar${cls}" style="background:${escapeHtml(safeColor)}"><img src="${escapeHtml(av)}" alt="${escapeHtml(name || '')}" /></span>`;
+    }
+    if (av.startsWith('emoji:')) {
+      const em = av.slice(6).trim();
+      return `<span class="avatar avatar-emoji${cls}" style="background:${escapeHtml(safeColor)}">${escapeHtml(em)}</span>`;
+    }
+    const ch = String(name || '?').trim().slice(0, 1) || '?';
+    return `<span class="avatar${cls}" style="background:${escapeHtml(safeColor)}">${escapeHtml(ch)}</span>`;
+  }
+
+  function compressAvatarFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type.startsWith('image/')) {
+        return reject(new Error('请选择图片文件'));
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('图片格式无法解析'));
+        img.onload = () => {
+          const size = 160;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          const minSide = Math.min(img.width, img.height);
+          const sx = Math.floor((img.width - minSide) / 2);
+          const sy = Math.floor((img.height - minSide) / 2);
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
 
   const formatYuan = (cents) => {
     const sign = cents < 0 ? '-' : '';
@@ -194,11 +239,13 @@
       const p = JSON.parse(localStorage.getItem(STORAGE_PROFILE) || '{}');
       return {
         nickname: p.nickname || '',
+        avatar: p.avatar || '',
+        color: p.color || '',
         lastTripId: p.lastTripId || '',
         memberByTrip: p.memberByTrip || {}
       };
     } catch (_) {
-      return { nickname: '', lastTripId: '', memberByTrip: {} };
+      return { nickname: '', avatar: '', color: '', lastTripId: '', memberByTrip: {} };
     }
   }
 
@@ -268,6 +315,7 @@
     currentTripTitle: document.getElementById('currentTripTitle'),
     currentTripSub: document.getElementById('currentTripSub'),
     aiStatusDot: document.getElementById('aiStatusDot'),
+    myProfileBtn: document.getElementById('myProfileBtn'),
     copyInviteBtn: document.getElementById('copyInviteBtn'),
     toggleBoardBtn: document.getElementById('toggleBoardBtn'),
     headerAdminBtn: document.getElementById('headerAdminBtn'),
@@ -329,6 +377,19 @@
     resetPromptBtn: document.getElementById('resetPromptBtn'),
     aiTestResult: document.getElementById('aiTestResult'),
     testAiBtn: document.getElementById('testAiBtn'),
+    testSearchBtn: document.getElementById('testSearchBtn'),
+
+    profileModal: document.getElementById('profileModal'),
+    profileForm: document.getElementById('profileForm'),
+    profileClose: document.getElementById('profileClose'),
+    profileCancel: document.getElementById('profileCancel'),
+    profileAvatarPreview: document.getElementById('profileAvatarPreview'),
+    profileNamePreview: document.getElementById('profileNamePreview'),
+    profileAvatarFile: document.getElementById('profileAvatarFile'),
+    profileResetAvatarBtn: document.getElementById('profileResetAvatarBtn'),
+    profileNameInput: document.getElementById('profileNameInput'),
+    profileEmojiBar: document.getElementById('profileEmojiBar'),
+    profileColorBar: document.getElementById('profileColorBar'),
 
     toast: document.getElementById('toast')
   };
@@ -456,7 +517,7 @@
           .map(
             (m) => `
             <button type="button" class="claim-chip" data-claim-id="${escapeHtml(m.id)}">
-              <span class="avatar avatar-sm" style="background:${escapeHtml(m.color)}">${escapeHtml(m.name.slice(0, 1))}</span>
+              ${renderAvatarHtml(m.name, m.color, m.avatar, 'avatar-sm')}
               <span>${escapeHtml(m.name)}</span>
             </button>`
           )
@@ -532,12 +593,23 @@
       el.currentTripTitle.textContent = '请先开启或选择一个出游团';
       el.currentTripSub.textContent = '';
       el.copyInviteBtn.classList.add('hidden');
+      el.myProfileBtn.classList.add('hidden');
       return;
     }
     el.copyInviteBtn.classList.remove('hidden');
     el.currentTripTitle.textContent = currentTrip.name;
     const names = currentTrip.members.map((m) => m.name).join('、');
     el.currentTripSub.textContent = `${currentTrip.members.length} 位成员：${names} ｜ 邀请码 ${currentTrip.inviteCode}`;
+
+    const myId = getMyMemberId();
+    const me = currentTrip.members.find((m) => m.id === myId);
+    if (me) {
+      el.myProfileBtn.classList.remove('hidden');
+      el.myProfileBtn.innerHTML = renderAvatarHtml(me.name, me.color, me.avatar);
+      el.myProfileBtn.title = `${me.name}（点击修改名字与头像）`;
+    } else {
+      el.myProfileBtn.classList.add('hidden');
+    }
 
     const mobile = isMobileViewport();
     if (aiReady) {
@@ -623,6 +695,53 @@
             </div>
           </div>`;
       }
+
+      if (card.type === 'hotels' && Array.isArray(card.hotels) && card.hotels.length > 0) {
+        const dateNote =
+          card.checkIn && card.checkOut ? ` · ${card.checkIn} ~ ${card.checkOut}` : '';
+        const platClass = (p) => {
+          if (p === '美团') return 'plat-meituan';
+          if (p === '携程') return 'plat-ctrip';
+          if (p === '去哪儿') return 'plat-qunar';
+          if (p === '高德地图') return 'plat-amap';
+          return 'plat-source';
+        };
+        const itemsHtml = card.hotels
+          .map((h) => {
+            const links = Array.isArray(h.links) ? h.links : [];
+            const compareBtns = links
+              .map((lk) => {
+                const safe = sanitizeHttpUrl(lk.url);
+                if (!safe) return '';
+                return `<a class="compare-btn ${platClass(lk.platform)}" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lk.platform)}比价 ↗</a>`;
+              })
+              .join('');
+            const srcSafe = sanitizeHttpUrl(h.sourceUrl);
+            const srcBtn = srcSafe
+              ? `<a class="compare-btn plat-source" href="${escapeHtml(srcSafe)}" target="_blank" rel="noopener noreferrer">参考来源 ↗</a>`
+              : '';
+            const metaLine = [h.rating, h.highlights].filter(Boolean).join(' ｜ ');
+            return `
+              <div class="hotel-item">
+                <div class="hotel-item-head">
+                  <span class="hotel-item-name">${escapeHtml(h.name)}</span>
+                  ${h.priceRange ? `<span class="hotel-item-price">${escapeHtml(h.priceRange)}</span>` : ''}
+                </div>
+                ${metaLine ? `<div class="hotel-item-meta">${escapeHtml(metaLine)}</div>` : ''}
+                <div class="hotel-compare-bar">${compareBtns}${srcBtn}</div>
+              </div>`;
+          })
+          .join('');
+
+        return `
+          <div class="action-card action-card-hotel">
+            <div class="action-card-head" style="margin-bottom:2px;">
+              <span class="action-card-tag" style="background:#fef3c7;color:#b45309;">🏨 联网酒店比价 · ${escapeHtml(card.destination || '')}${escapeHtml(dateNote)}</span>
+            </div>
+            <div class="hotel-list">${itemsHtml}</div>
+            <div class="hotel-disclaimer">提示：各平台实时房态与会员券价动态波动，点击上方按钮可一键直达美团/携程/去哪儿核对当下实价。</div>
+          </div>`;
+      }
       return '';
     });
 
@@ -645,10 +764,19 @@
     const row = document.createElement('div');
     row.className = `msg-row ${isMine ? 'mine' : ''} ${isAi ? 'ai-msg' : ''}`;
     row.dataset.msgId = msg.id;
+    if (msg.memberId) row.dataset.memberId = msg.memberId;
+
+    const liveMember =
+      !isAi && msg.memberId && currentTrip
+        ? currentTrip.members.find((m) => m.id === msg.memberId)
+        : null;
+    const displayName = liveMember ? liveMember.name : msg.senderName;
+    const displayColor = liveMember ? liveMember.color : msg.senderColor || '#2563eb';
+    const displayAvatar = liveMember ? liveMember.avatar : msg.senderAvatar || '';
 
     const avatarHtml = isAi
       ? `<div class="avatar avatar-ai">✦</div>`
-      : `<div class="avatar" style="background:${escapeHtml(msg.senderColor || '#2563eb')}">${escapeHtml((msg.senderName || '?').slice(0, 1))}</div>`;
+      : renderAvatarHtml(displayName, displayColor, displayAvatar);
 
     const urls = !isAi ? extractAllUrls(msg.content) : [];
     const linkPillsHtml =
@@ -672,7 +800,7 @@
       ${avatarHtml}
       <div class="msg-body">
         <div class="msg-meta">
-          <span class="msg-sender">${escapeHtml(msg.senderName)}</span>
+          <span class="msg-sender">${escapeHtml(displayName)}</span>
           ${isAi ? '<span class="ai-badge">AI 管家</span>' : ''}
           <span>${formatTime(msg.createdAt)}</span>
         </div>
@@ -809,6 +937,15 @@
       } catch (_) {}
     });
 
+    es.addEventListener('member_updated', (ev) => {
+      try {
+        const { member } = JSON.parse(ev.data);
+        if (member && member.id) {
+          applyMemberUpdateToFeed(member);
+        }
+      } catch (_) {}
+    });
+
     es.addEventListener('context_update', (ev) => {
       try {
         const { trip, settlement } = JSON.parse(ev.data);
@@ -826,6 +963,26 @@
           }
         }
       } catch (_) {}
+    });
+  }
+
+  function applyMemberUpdateToFeed(member) {
+    if (!member || !member.id) return;
+    currentMessages.forEach((m) => {
+      if (m.memberId === member.id) {
+        m.senderName = member.name;
+        m.senderColor = member.color;
+        m.senderAvatar = member.avatar || '';
+      }
+    });
+    const rows = el.messageFeed.querySelectorAll(`.msg-row[data-member-id="${CSS.escape(member.id)}"]`);
+    rows.forEach((row) => {
+      const avEl = row.querySelector(':scope > .avatar');
+      if (avEl) {
+        avEl.outerHTML = renderAvatarHtml(member.name, member.color, member.avatar);
+      }
+      const nameEl = row.querySelector('.msg-sender');
+      if (nameEl) nameEl.textContent = member.name;
     });
   }
 
@@ -908,20 +1065,32 @@
     // Tab 3: 成员列表
     const myId = getMyMemberId();
     el.boardMembers.innerHTML = currentTrip.members
-      .map(
-        (m) => `
+      .map((m) => {
+        const isMe = m.id === myId;
+        const actions = [];
+        if (isMe || isAdmin) {
+          actions.push(
+            `<button class="link-btn" type="button" data-edit-member="${escapeHtml(m.id)}">${isMe ? '改名字/头像' : '编辑'}</button>`
+          );
+        }
+        if (isAdmin && !m.isAdmin) {
+          actions.push(
+            `<button class="link-btn danger-text" type="button" data-remove-member="${escapeHtml(m.id)}">移除</button>`
+          );
+        }
+        return `
         <div class="mini-card">
           <div class="mini-card-row">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="avatar avatar-sm" style="background:${escapeHtml(m.color)}">${escapeHtml(m.name.slice(0, 1))}</span>
-              <strong>${escapeHtml(m.name)}</strong>
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              ${renderAvatarHtml(m.name, m.color, m.avatar, 'avatar-sm')}
+              <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(m.name)}</strong>
               ${m.isAdmin ? '<span class="mini-badge">团长</span>' : ''}
-              ${m.id === myId ? '<span class="mini-badge" style="background:#dcfce7;color:#15803d;">我</span>' : ''}
+              ${isMe ? '<span class="mini-badge" style="background:#dcfce7;color:#15803d;">我</span>' : ''}
             </div>
-            ${isAdmin && !m.isAdmin ? `<button class="link-btn danger-text" type="button" data-remove-member="${escapeHtml(m.id)}">移除</button>` : ''}
+            <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">${actions.join('')}</div>
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join('');
   }
 
@@ -980,10 +1149,12 @@
       el.aiModel.value = cfg.model || '';
       el.aiApiKey.value = '';
       el.aiKeyStatus.textContent = cfg.hasApiKey ? `已保存 (${cfg.apiKeyMasked})` : '尚未配置';
-      el.aiSearchProvider.value = cfg.searchProvider || 'none';
+      el.aiSearchProvider.value =
+        cfg.searchProvider === 'none' ? 'builtin' : cfg.searchProvider || 'builtin';
       el.aiSearchApiKey.value = '';
       el.aiSearchKeyStatus.textContent = cfg.hasSearchApiKey ? `已保存 (${cfg.searchApiKeyMasked})` : '';
-      el.aiSearchKeyField.classList.toggle('hidden', el.aiSearchProvider.value === 'none');
+      const needSearchKey = !['builtin', 'off', 'none'].includes(el.aiSearchProvider.value);
+      el.aiSearchKeyField.classList.toggle('hidden', !needSearchKey);
       el.aiSystemPrompt.value = cfg.systemPrompt || defaultSystemPrompt;
       el.aiTestResult.classList.add('hidden');
 
@@ -991,6 +1162,49 @@
     } catch (err) {
       showToast(err.message || '加载 AI 配置失败');
     }
+  }
+
+  // ---------- 修改成员名字与头像弹窗 ----------
+  let editingMemberId = '';
+  let draftAvatar = '';
+  let draftColor = '#2563eb';
+
+  function renderProfilePreview() {
+    const name = el.profileNameInput.value.trim() || '我的名字';
+    el.profileNamePreview.textContent = name;
+    el.profileAvatarPreview.innerHTML = renderAvatarHtml(name, draftColor, draftAvatar, 'avatar-lg');
+    el.profileEmojiBar.querySelectorAll('.emoji-opt').forEach((btn) => {
+      btn.classList.toggle('active', draftAvatar === `emoji:${btn.dataset.emoji}`);
+    });
+    el.profileColorBar.querySelectorAll('.color-dot').forEach((btn) => {
+      btn.classList.toggle('active', draftColor.toLowerCase() === btn.dataset.color.toLowerCase());
+    });
+  }
+
+  function openProfileModal(targetMemberId) {
+    if (!currentTrip) return;
+    const mid = targetMemberId || getMyMemberId();
+    const member = currentTrip.members.find((m) => m.id === mid);
+    if (!member) {
+      showToast('未找到成员信息');
+      return;
+    }
+    closeDrawers();
+    editingMemberId = member.id;
+    draftAvatar = member.avatar || '';
+    draftColor = member.color || AVATAR_COLORS[0];
+
+    el.profileNameInput.value = member.name || '';
+    el.profileAvatarFile.value = '';
+    el.profileEmojiBar.innerHTML = AVATAR_EMOJIS.map(
+      (em) => `<button type="button" class="emoji-opt" data-emoji="${escapeHtml(em)}">${escapeHtml(em)}</button>`
+    ).join('');
+    el.profileColorBar.innerHTML = AVATAR_COLORS.map(
+      (c) => `<button type="button" class="color-dot" data-color="${escapeHtml(c)}" style="background:${escapeHtml(c)}" aria-label="颜色 ${escapeHtml(c)}"></button>`
+    ).join('');
+
+    renderProfilePreview();
+    el.profileModal.showModal();
   }
 
   // ---------- 问AI 模式切换 ----------
@@ -1088,10 +1302,16 @@
         method: 'POST',
         body: JSON.stringify({
           claimMemberId: gateClaimId || undefined,
-          memberName: nick || undefined
+          memberName: nick || undefined,
+          avatar: !gateClaimId && profile.avatar ? profile.avatar : undefined,
+          color: !gateClaimId && profile.color ? profile.color : undefined
         })
       });
-      if (nick) profile.nickname = nick;
+      if (res.member) {
+        profile.nickname = res.member.name;
+        if (res.member.avatar) profile.avatar = res.member.avatar;
+        if (res.member.color) profile.color = res.member.color;
+      }
       profile.memberByTrip[res.trip.id] = res.member.id;
       saveProfile();
       if (location.search.includes('join=')) {
@@ -1187,7 +1407,12 @@
     try {
       const res = await api('/api/trips', {
         method: 'POST',
-        body: JSON.stringify({ name, creatorName })
+        body: JSON.stringify({
+          name,
+          creatorName,
+          creatorAvatar: profile.avatar || '',
+          creatorColor: profile.color || ''
+        })
       });
       profile.nickname = creatorName;
       profile.memberByTrip[res.trip.id] = res.boundMemberId;
@@ -1244,10 +1469,88 @@
   el.aiConfigCancel.addEventListener('click', () => el.aiConfigModal.close());
 
   // 点击弹窗遮罩空白处关闭（移动端单手操作更友好）
-  [el.adminLoginModal, el.newTripModal, el.aiConfigModal].forEach((dlg) => {
+  [el.adminLoginModal, el.newTripModal, el.aiConfigModal, el.profileModal].forEach((dlg) => {
     dlg.addEventListener('click', (e) => {
       if (e.target === dlg) dlg.close();
     });
+  });
+
+  // 修改名字与头像弹窗事件
+  el.myProfileBtn.addEventListener('click', () => openProfileModal());
+  el.profileClose.addEventListener('click', () => el.profileModal.close());
+  el.profileCancel.addEventListener('click', () => el.profileModal.close());
+
+  el.profileNameInput.addEventListener('input', renderProfilePreview);
+
+  el.profileEmojiBar.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-emoji]');
+    if (!btn) return;
+    const val = `emoji:${btn.dataset.emoji}`;
+    draftAvatar = draftAvatar === val ? '' : val;
+    renderProfilePreview();
+  });
+
+  el.profileColorBar.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-color]');
+    if (!btn) return;
+    draftColor = btn.dataset.color;
+    renderProfilePreview();
+  });
+
+  el.profileResetAvatarBtn.addEventListener('click', () => {
+    draftAvatar = '';
+    el.profileAvatarFile.value = '';
+    renderProfilePreview();
+  });
+
+  el.profileAvatarFile.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      draftAvatar = await compressAvatarFile(file);
+      renderProfilePreview();
+      showToast('照片已裁剪压缩，点「保存修改」生效');
+    } catch (err) {
+      showToast(err.message || '图片处理失败');
+    }
+  });
+
+  el.profileForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentTrip || !editingMemberId) return;
+    const nextName = el.profileNameInput.value.trim();
+    if (!nextName) {
+      showToast('请输入群聊昵称');
+      return;
+    }
+    try {
+      const res = await api(
+        `/api/trips/${encodeURIComponent(currentTrip.id)}/members/${encodeURIComponent(editingMemberId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: nextName,
+            color: draftColor,
+            avatar: draftAvatar
+          })
+        }
+      );
+      currentTrip = res.trip;
+      currentSettlement = res.settlement;
+      if (editingMemberId === getMyMemberId()) {
+        profile.nickname = res.member.name;
+        profile.color = res.member.color;
+        profile.avatar = res.member.avatar || '';
+        saveProfile();
+      }
+      applyMemberUpdateToFeed(res.member);
+      renderHeader();
+      renderRightBoard();
+      el.profileModal.close();
+      showToast('名字与头像已更新');
+    } catch (err) {
+      showToast(err.message || '更新失败');
+    }
   });
 
   el.aiPresetBar.addEventListener('click', (e) => {
@@ -1263,12 +1566,41 @@
   });
 
   el.aiSearchProvider.addEventListener('change', () => {
-    el.aiSearchKeyField.classList.toggle('hidden', el.aiSearchProvider.value === 'none');
+    const needKey = !['builtin', 'off', 'none'].includes(el.aiSearchProvider.value);
+    el.aiSearchKeyField.classList.toggle('hidden', !needKey);
   });
 
   el.resetPromptBtn.addEventListener('click', () => {
     el.aiSystemPrompt.value = defaultSystemPrompt;
     showToast('已恢复默认管家指令');
+  });
+
+  el.testSearchBtn.addEventListener('click', async () => {
+    el.testSearchBtn.disabled = true;
+    el.aiTestResult.classList.remove('hidden', 'ok', 'err');
+    el.aiTestResult.textContent = '正在测试联网搜索酒店信息...';
+    try {
+      const res = await api('/api/ai-config/test-search', {
+        method: 'POST',
+        body: JSON.stringify({
+          scope: 'global',
+          searchProvider: el.aiSearchProvider.value,
+          searchApiKey: el.aiSearchApiKey.value.trim()
+        })
+      });
+      if (res.count > 0) {
+        el.aiTestResult.classList.add('ok');
+        el.aiTestResult.textContent = `✓ 联网搜索正常（${res.provider}，${res.latencyMs}ms，抓取到 ${res.count} 条结果）｜示例：${res.sampleTitle}`;
+      } else {
+        el.aiTestResult.classList.add('err');
+        el.aiTestResult.textContent = `⚠ 联网返回 0 条结果：${res.message || '请检查搜索源配置或服务器外网连通性'}`;
+      }
+    } catch (err) {
+      el.aiTestResult.classList.add('err');
+      el.aiTestResult.textContent = `✕ ${err.message || '联网测试失败'}`;
+    } finally {
+      el.testSearchBtn.disabled = false;
+    }
   });
 
   el.testAiBtn.addEventListener('click', async () => {
@@ -1420,6 +1752,12 @@
       return;
     }
 
+    const editMember = e.target.closest('[data-edit-member]');
+    if (editMember && currentTrip) {
+      openProfileModal(editMember.dataset.editMember);
+      return;
+    }
+
     const rmMember = e.target.closest('[data-remove-member]');
     if (rmMember && currentTrip) {
       if (!confirm('确定移除该成员吗？')) return;
@@ -1464,6 +1802,9 @@
         sendChatMessage('请帮我们汇总目前的所有花费，给出每人均摊明细和最优转账方案。', true);
       } else if (kind === 'itinerary') {
         sendChatMessage('请根据我们目前的聊天讨论，把路线、酒店和注意事项整理更新到右侧「行程攻略板」。', true);
+      } else if (kind === 'hotel') {
+        el.chatInput.value = '帮我们联网查一下酒店推荐和参考价（地点 / 入住日期 / 预算）：';
+        el.chatInput.focus();
       } else if (kind === 'plan') {
         el.chatInput.value = '帮我们规划一下这次出游的路线和美食住宿攻略：';
         el.chatInput.focus();

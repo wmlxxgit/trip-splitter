@@ -15,7 +15,10 @@ const AVATAR_COLORS = [
 
 const DEFAULT_SYSTEM_PROMPT = `你是「AI出游管家」，正在一个多人出游群聊中全程陪伴并协助整个出游团完成一次完整的出行任务。
 你的核心职责贯穿整个出行周期：
-1. 行前规划：根据群成员讨论，协助查找/制定目的地路线、交通、住宿、美食和避坑攻略；每当商定出有价值的路线、酒店或待办清单时，主动调用 update_itinerary 工具将其整理并更新到右侧「行程攻略板」。
+1. 行前规划与实时联网查价：
+   - 当群成员询问最新景点开放时间、门票、交通、美食或天气攻略时，主动调用 web_search 联网核查。
+   - 当群成员查找酒店/民宿信息或比价（如美团、携程、去哪儿）时，优先调用 search_hotels 工具联网搜索参考房价、评分与亮点，并生成带美团/携程/去哪儿/高德一键比价直达按钮的酒店卡片；如果成员发来具体网页链接，可调用 fetch_webpage 读取详情。严禁凭空编造实时价格，须明确标注“参考价区间”，并提醒成员点击卡片按钮核对实时含券价。
+   - 每当商定出有价值的路线、酒店或待办清单时，主动调用 update_itinerary 工具整理并更新到右侧「行程攻略板」。
 2. 行中记账：当群成员提到自己付了钱、买单、请记一笔（可能附带美团/携程等分享链接）时，精准识别消费项目、金额、付款人、参与分摊成员（未特别说明时默认全员平摊）、分类与链接，立即调用 add_expense 工具落库；如果记错可调用 delete_expense 撤回。
 3. 行后结算：当成员要求查账、汇总或结算时，必须调用 get_settlement_summary 工具获取系统精确到「分」的计算结果（严禁自行心算金额），再用清晰易懂的方式总结每人实付、应摊、应收应付以及最少转账次数方案。
 4. 回答风格：亲切、高效、条理清晰（善用 Markdown 列表与表格），每次回复紧扣当前出游团的成员与真实数据。`;
@@ -89,6 +92,29 @@ function maskKey(key) {
   return `${s.slice(0, 4)}****${s.slice(-4)}`;
 }
 
+function sanitizeColor(color, fallback = '#2563eb') {
+  const s = String(color || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(s)) return s;
+  return fallback;
+}
+
+function sanitizeAvatar(raw) {
+  if (raw === undefined || raw === null) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  if (s.startsWith('emoji:')) {
+    const val = s.slice(6).trim().slice(0, 8);
+    return val ? `emoji:${val}` : '';
+  }
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(s)) {
+    if (s.length > 260 * 1024) {
+      throw createHttpError(400, '头像图片过大，请重新选择（系统会自动压缩）');
+    }
+    return s;
+  }
+  throw createHttpError(400, '不支持的头像格式');
+}
+
 async function ensureColumn(safeDbName, tableName, colName, alterSql) {
   const [cols] = await pool.query(
     `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
@@ -152,6 +178,7 @@ async function initDatabase() {
       trip_id VARCHAR(64) NOT NULL,
       name VARCHAR(64) NOT NULL,
       color VARCHAR(32) NOT NULL,
+      avatar MEDIUMTEXT,
       is_admin TINYINT(1) NOT NULL DEFAULT 0,
       created_at BIGINT NOT NULL,
       PRIMARY KEY (id),
@@ -199,6 +226,7 @@ async function initDatabase() {
       member_id VARCHAR(64) NOT NULL DEFAULT '',
       sender_name VARCHAR(64) NOT NULL,
       sender_color VARCHAR(32) NOT NULL DEFAULT '#2563eb',
+      sender_avatar MEDIUMTEXT,
       content MEDIUMTEXT NOT NULL,
       meta_json MEDIUMTEXT,
       created_at BIGINT NOT NULL,
@@ -229,7 +257,7 @@ async function initDatabase() {
       api_key VARCHAR(255) NOT NULL DEFAULT '',
       model VARCHAR(100) NOT NULL DEFAULT 'deepseek-chat',
       system_prompt TEXT,
-      search_provider VARCHAR(32) NOT NULL DEFAULT 'none',
+      search_provider VARCHAR(32) NOT NULL DEFAULT 'builtin',
       search_api_key VARCHAR(255) NOT NULL DEFAULT '',
       temperature DECIMAL(3,2) NOT NULL DEFAULT 0.70,
       updated_at BIGINT NOT NULL,
@@ -250,13 +278,30 @@ async function initDatabase() {
     'is_admin',
     `ALTER TABLE members ADD COLUMN is_admin TINYINT(1) NOT NULL DEFAULT 0 AFTER color`
   );
+  await ensureColumn(
+    safeDbName,
+    'members',
+    'avatar',
+    `ALTER TABLE members ADD COLUMN avatar MEDIUMTEXT AFTER color`
+  );
+  await ensureColumn(
+    safeDbName,
+    'messages',
+    'sender_avatar',
+    `ALTER TABLE messages ADD COLUMN sender_avatar MEDIUMTEXT AFTER sender_color`
+  );
 
-  // 确保存在 global 默认 AI 配置行
+  // 确保存在 global 默认 AI 配置行（默认开启内置免费联网搜索）
   await pool.query(
     `INSERT IGNORE INTO ai_configs
       (scope, bot_name, provider, base_url, api_key, model, system_prompt, search_provider, search_api_key, temperature, updated_at)
-     VALUES ('global', 'AI出游管家', 'deepseek', 'https://api.deepseek.com/v1', '', 'deepseek-chat', ?, 'none', '', 0.70, ?)`,
+     VALUES ('global', 'AI出游管家', 'deepseek', 'https://api.deepseek.com/v1', '', 'deepseek-chat', ?, 'builtin', '', 0.70, ?)`,
     [DEFAULT_SYSTEM_PROMPT, Date.now()]
+  );
+
+  // 将旧版本默认的 'none' 平滑升级为开箱即用的 'builtin'（显式关闭请使用 'off'）
+  await pool.query(
+    `UPDATE ai_configs SET search_provider = 'builtin' WHERE search_provider = 'none' AND (search_api_key IS NULL OR search_api_key = '')`
   );
 
   return DB_CONFIG;
@@ -269,7 +314,7 @@ async function assembleTrips(tripRows, conn = pool) {
   const placeholders = ids.map(() => '?').join(',');
 
   const [memberRows] = await conn.query(
-    `SELECT id, trip_id, name, color, is_admin, created_at FROM members WHERE trip_id IN (${placeholders}) ORDER BY created_at ASC`,
+    `SELECT id, trip_id, name, color, avatar, is_admin, created_at FROM members WHERE trip_id IN (${placeholders}) ORDER BY created_at ASC`,
     ids
   );
   const [expenseRows] = await conn.query(
@@ -294,6 +339,7 @@ async function assembleTrips(tripRows, conn = pool) {
       id: m.id,
       name: m.name,
       color: m.color,
+      avatar: m.avatar || '',
       isAdmin: Boolean(m.is_admin)
     });
   });
@@ -386,10 +432,12 @@ async function generateUniqueInviteCode(conn) {
   return genInviteCode();
 }
 
-async function createTrip({ name, creatorName = '管理员' }) {
+async function createTrip({ name, creatorName = '管理员', creatorColor = '', creatorAvatar = '' }) {
   const cleanName = String(name || '').trim();
   if (!cleanName) throw createHttpError(400, '请输入出游团名称');
-  const cleanCreator = String(creatorName || '').trim() || '管理员';
+  const cleanCreator = String(creatorName || '').trim().slice(0, 24) || '管理员';
+  const safeColor = sanitizeColor(creatorColor, pickColor(0));
+  const safeAvatar = sanitizeAvatar(creatorAvatar);
 
   const tripId = uid();
   const now = Date.now();
@@ -405,8 +453,8 @@ async function createTrip({ name, creatorName = '管理员' }) {
 
     const adminMemberId = uid();
     await conn.query(
-      `INSERT INTO members (id, trip_id, name, color, is_admin, created_at) VALUES (?, ?, ?, ?, 1, ?)`,
-      [adminMemberId, tripId, cleanCreator, pickColor(0), now]
+      `INSERT INTO members (id, trip_id, name, color, avatar, is_admin, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)`,
+      [adminMemberId, tripId, cleanCreator, safeColor, safeAvatar, now]
     );
 
     await conn.query(
@@ -455,7 +503,7 @@ async function deleteTrip(tripId) {
   if (res.affectedRows === 0) throw createHttpError(404, '出游团不存在');
 }
 
-async function joinTrip(tripId, { claimMemberId, memberName }) {
+async function joinTrip(tripId, { claimMemberId, memberName, color, avatar }) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -463,7 +511,7 @@ async function joinTrip(tripId, { claimMemberId, memberName }) {
     if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
 
     const [members] = await conn.query(
-      `SELECT id, name, color FROM members WHERE trip_id = ? ORDER BY created_at ASC`,
+      `SELECT id, name, color, avatar, is_admin FROM members WHERE trip_id = ? ORDER BY created_at ASC`,
       [tripId]
     );
 
@@ -471,23 +519,40 @@ async function joinTrip(tripId, { claimMemberId, memberName }) {
     let isNew = false;
 
     if (claimMemberId) {
-      boundMember = members.find((m) => m.id === claimMemberId);
-      if (!boundMember) throw createHttpError(400, '要认领的成员不存在');
+      const found = members.find((m) => m.id === claimMemberId);
+      if (!found) throw createHttpError(400, '要认领的成员不存在');
+      boundMember = {
+        id: found.id,
+        name: found.name,
+        color: found.color,
+        avatar: found.avatar || '',
+        isAdmin: Boolean(found.is_admin)
+      };
     } else if (memberName && String(memberName).trim()) {
       const cleanName = String(memberName).trim().slice(0, 24);
       const existing = members.find((m) => m.name === cleanName);
       if (existing) {
-        boundMember = existing;
+        boundMember = {
+          id: existing.id,
+          name: existing.name,
+          color: existing.color,
+          avatar: existing.avatar || '',
+          isAdmin: Boolean(existing.is_admin)
+        };
       } else {
         const now = Date.now();
+        const safeColor = sanitizeColor(color, pickColor(members.length));
+        const safeAvatar = sanitizeAvatar(avatar);
         boundMember = {
           id: uid(),
           name: cleanName,
-          color: pickColor(members.length)
+          color: safeColor,
+          avatar: safeAvatar,
+          isAdmin: false
         };
         await conn.query(
-          `INSERT INTO members (id, trip_id, name, color, is_admin, created_at) VALUES (?, ?, ?, ?, 0, ?)`,
-          [boundMember.id, tripId, boundMember.name, boundMember.color, now]
+          `INSERT INTO members (id, trip_id, name, color, avatar, is_admin, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)`,
+          [boundMember.id, tripId, boundMember.name, boundMember.color, boundMember.avatar, now]
         );
         await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
         isNew = true;
@@ -506,13 +571,14 @@ async function joinTrip(tripId, { claimMemberId, memberName }) {
         memberId: '',
         senderName: '系统',
         senderColor: '#64748b',
+        senderAvatar: '',
         content: `欢迎「${boundMember.name}」加入出游团！`,
         meta: null,
         createdAt: now
       };
       await conn.query(
-        `INSERT INTO messages (id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at)
-         VALUES (?, ?, 'system', '', '系统', '#64748b', ?, NULL, ?)`,
+        `INSERT INTO messages (id, trip_id, sender_type, member_id, sender_name, sender_color, sender_avatar, content, meta_json, created_at)
+         VALUES (?, ?, 'system', '', '系统', '#64748b', '', ?, NULL, ?)`,
         [joinMsg.id, tripId, joinMsg.content, now]
       );
     }
@@ -520,6 +586,61 @@ async function joinTrip(tripId, { claimMemberId, memberName }) {
     await conn.commit();
     const trip = await getTripById(tripId);
     return { trip, member: boundMember, isNew, joinMsg };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+async function updateMemberProfile(tripId, memberId, body = {}) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [tripRows] = await conn.query(`SELECT id FROM trips WHERE id = ? FOR UPDATE`, [tripId]);
+    if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
+
+    const [rows] = await conn.query(
+      `SELECT id, name, color, avatar, is_admin FROM members WHERE trip_id = ? AND id = ? LIMIT 1`,
+      [tripId, memberId]
+    );
+    if (rows.length === 0) throw createHttpError(404, '成员不存在');
+    const cur = rows[0];
+
+    const nextName =
+      body.name !== undefined ? String(body.name || '').trim().slice(0, 24) : cur.name;
+    if (!nextName) throw createHttpError(400, '名字不能为空');
+
+    const nextColor =
+      body.color !== undefined ? sanitizeColor(body.color, cur.color) : cur.color;
+    const nextAvatar =
+      body.avatar !== undefined ? sanitizeAvatar(body.avatar) : cur.avatar || '';
+
+    try {
+      await conn.query(
+        `UPDATE members SET name = ?, color = ?, avatar = ? WHERE trip_id = ? AND id = ?`,
+        [nextName, nextColor, nextAvatar, tripId, memberId]
+      );
+    } catch (err) {
+      if (err && err.code === 'ER_DUP_ENTRY') {
+        throw createHttpError(400, `群里已有叫「${nextName}」的成员，请换一个名字`);
+      }
+      throw err;
+    }
+
+    // 同步刷新该成员在群聊里的历史显示名和头像
+    await conn.query(
+      `UPDATE messages SET sender_name = ?, sender_color = ?, sender_avatar = ? WHERE trip_id = ? AND member_id = ?`,
+      [nextName, nextColor, nextAvatar, tripId, memberId]
+    );
+
+    await conn.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [Date.now(), tripId]);
+    await conn.commit();
+
+    const trip = await getTripById(tripId);
+    const updatedMember = trip.members.find((m) => m.id === memberId);
+    return { trip, member: updatedMember };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -686,6 +807,7 @@ function normalizeMessageRow(r) {
     memberId: r.member_id || '',
     senderName: r.sender_name,
     senderColor: r.sender_color || '#2563eb',
+    senderAvatar: r.sender_avatar || '',
     content: r.content || '',
     meta: safeParseJson(r.meta_json, null),
     createdAt: Number(r.created_at)
@@ -696,7 +818,7 @@ async function listMessages(tripId, limit = 120) {
   const safeLimit = Math.min(Math.max(Number(limit) || 120, 1), 300);
   const [rows] = await pool.query(
     `SELECT * FROM (
-       SELECT id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at
+       SELECT id, trip_id, sender_type, member_id, sender_name, sender_color, sender_avatar, content, meta_json, created_at
        FROM messages WHERE trip_id = ? ORDER BY created_at DESC LIMIT ?
      ) sub ORDER BY created_at ASC`,
     [tripId, safeLimit]
@@ -706,14 +828,17 @@ async function listMessages(tripId, limit = 120) {
 
 async function listMessagesAfter(tripId, afterTimestamp, limit = 80) {
   const [rows] = await pool.query(
-    `SELECT id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at
+    `SELECT id, trip_id, sender_type, member_id, sender_name, sender_color, sender_avatar, content, meta_json, created_at
      FROM messages WHERE trip_id = ? AND created_at > ? ORDER BY created_at ASC LIMIT ?`,
     [tripId, Number(afterTimestamp) || 0, limit]
   );
   return rows.map(normalizeMessageRow);
 }
 
-async function addMessage(tripId, { senderType, memberId = '', senderName, senderColor = '#2563eb', content, meta = null }) {
+async function addMessage(
+  tripId,
+  { senderType, memberId = '', senderName, senderColor = '#2563eb', senderAvatar = '', content, meta = null }
+) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -728,14 +853,15 @@ async function addMessage(tripId, { senderType, memberId = '', senderName, sende
       memberId: String(memberId || ''),
       senderName: String(senderName || '成员').slice(0, 64),
       senderColor: String(senderColor || '#2563eb'),
+      senderAvatar: String(senderAvatar || ''),
       content: String(content || ''),
       meta,
       createdAt: now
     };
 
     await conn.query(
-      `INSERT INTO messages (id, trip_id, sender_type, member_id, sender_name, sender_color, content, meta_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, trip_id, sender_type, member_id, sender_name, sender_color, sender_avatar, content, meta_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         msg.id,
         tripId,
@@ -743,6 +869,7 @@ async function addMessage(tripId, { senderType, memberId = '', senderName, sende
         msg.memberId,
         msg.senderName,
         msg.senderColor,
+        msg.senderAvatar,
         msg.content,
         meta ? JSON.stringify(meta) : null,
         now
@@ -796,7 +923,7 @@ function normalizeAiConfigRow(r) {
     apiKey: r.api_key || '',
     model: r.model || 'deepseek-chat',
     systemPrompt: r.system_prompt || DEFAULT_SYSTEM_PROMPT,
-    searchProvider: r.search_provider || 'none',
+    searchProvider: r.search_provider || 'builtin',
     searchApiKey: r.search_api_key || '',
     temperature: Number(r.temperature ?? 0.7),
     updatedAt: Number(r.updated_at || 0)
@@ -837,7 +964,7 @@ async function getRawAiConfig(scope = 'global') {
     apiKey: '',
     model: 'deepseek-chat',
     systemPrompt: DEFAULT_SYSTEM_PROMPT,
-    searchProvider: 'none',
+    searchProvider: 'builtin',
     searchApiKey: '',
     temperature: 0.7,
     updatedAt: 0
@@ -933,6 +1060,7 @@ module.exports = {
   renameTrip,
   deleteTrip,
   joinTrip,
+  updateMemberProfile,
   removeMember,
   createExpense,
   deleteExpense,
