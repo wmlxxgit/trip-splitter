@@ -1,0 +1,12 @@
+{
+  "name": "trip-splitter-web",
+  "version": "1.0.0",
+  "description": "AA出游记 - 多人出行费用统计与均摊结算 Web 应用（MySQL 版）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "mysql2": "^3.11.5"
+  }
+}
