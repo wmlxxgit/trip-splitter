@@ -2,7 +2,10 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>AI 出游管家 · 多人协同群聊</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -92,7 +95,7 @@
       <!-- 聊天顶部栏 -->
       <header class="chat-header">
         <div class="chat-header-left">
-          <button id="openLeftBtn" class="icon-btn admin-only hidden" type="button" title="出游团列表">☰</button>
+          <button id="openLeftBtn" class="icon-btn mobile-only admin-only hidden" type="button" title="出游团列表" aria-label="出游团列表">☰</button>
           <div class="trip-heading">
             <div class="trip-title-row">
               <h2 id="currentTripTitle">未选择出游团</h2>
@@ -103,8 +106,14 @@
         </div>
 
         <div class="chat-header-right">
-          <button id="copyInviteBtn" class="btn btn-primary btn-sm" type="button">邀请好友</button>
-          <button id="toggleBoardBtn" class="btn btn-ghost btn-sm" type="button">行程 &amp; 账单</button>
+          <button id="copyInviteBtn" class="btn btn-primary btn-sm" type="button">
+            <span class="desktop-label">邀请好友</span>
+            <span class="mobile-label">邀请</span>
+          </button>
+          <button id="toggleBoardBtn" class="btn btn-ghost btn-sm" type="button">
+            <span class="desktop-label">行程 &amp; 账单</span>
+            <span class="mobile-label">看板</span>
+          </button>
           <button id="headerAdminBtn" class="btn btn-ghost btn-sm" type="button">管理员</button>
         </div>
       </header>
@@ -148,12 +157,18 @@
     <aside id="rightBoard" class="right-board">
       <div class="board-head">
         <div class="board-tabs">
-          <button class="board-tab active" type="button" data-tab="itinerary">行程攻略</button>
+          <button class="board-tab active" type="button" data-tab="itinerary">
+            <span class="desktop-label">行程攻略</span>
+            <span class="mobile-label">攻略</span>
+          </button>
           <button class="board-tab" type="button" data-tab="bill">
-            实时账单 <span id="billBadge" class="mini-badge">¥0</span>
+            <span class="desktop-label">实时账单</span>
+            <span class="mobile-label">账单</span>
+            <span id="billBadge" class="mini-badge">¥0</span>
           </button>
           <button class="board-tab" type="button" data-tab="members">
-            成员 <span id="memberBadge" class="mini-badge">0</span>
+            <span>成员</span>
+            <span id="memberBadge" class="mini-badge">0</span>
           </button>
         </div>
         <button id="closeBoardBtn" class="icon-btn" type="button" aria-label="收起看板">×</button>

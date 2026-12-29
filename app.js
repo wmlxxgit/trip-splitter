@@ -394,15 +394,38 @@
     updateAdminChrome();
   }
 
+  function isMobileViewport() {
+    return window.innerWidth <= 768;
+  }
+
+  function isTouchDevice() {
+    return window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  }
+
+  // 同步手机端真实可视高度（兼容 iOS Safari / 微信浏览器软键盘弹起）
+  function syncViewportHeight() {
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : window.innerHeight;
+    if (h > 0) {
+      document.documentElement.style.setProperty('--app-height', `${Math.round(h)}px`);
+    }
+    if (vv && document.activeElement === el.chatInput) {
+      setTimeout(() => scrollFeedToBottom(false), 60);
+    }
+  }
+
   function updateAdminChrome() {
+    const mobile = isMobileViewport();
     if (isAdmin) {
       el.leftSidebar.classList.remove('hidden');
       el.openLeftBtn.classList.remove('hidden');
-      el.headerAdminBtn.textContent = '⚙ AI配置';
+      el.headerAdminBtn.textContent = mobile ? '⚙' : '⚙ AI配置';
+      el.headerAdminBtn.title = '配置 AI 管家';
     } else {
       el.leftSidebar.classList.add('hidden');
       el.openLeftBtn.classList.add('hidden');
-      el.headerAdminBtn.textContent = '管理员';
+      el.headerAdminBtn.textContent = mobile ? '管理' : '管理员';
+      el.headerAdminBtn.title = '管理员登录';
     }
   }
 
@@ -516,11 +539,12 @@
     const names = currentTrip.members.map((m) => m.name).join('、');
     el.currentTripSub.textContent = `${currentTrip.members.length} 位成员：${names} ｜ 邀请码 ${currentTrip.inviteCode}`;
 
+    const mobile = isMobileViewport();
     if (aiReady) {
-      el.aiStatusDot.textContent = `✦ ${botName} 在线`;
+      el.aiStatusDot.textContent = mobile ? '✦ AI' : `✦ ${botName} 在线`;
       el.aiStatusDot.classList.remove('unconfigured');
     } else {
-      el.aiStatusDot.textContent = '⚠ AI 未配置';
+      el.aiStatusDot.textContent = mobile ? '⚠ 未配' : '⚠ AI 未配置';
       el.aiStatusDot.classList.add('unconfigured');
     }
   }
@@ -911,6 +935,9 @@
   }
 
   function openBoard(tabName) {
+    if (window.innerWidth <= 768) {
+      el.leftSidebar.classList.add('mobile-closed');
+    }
     el.rightBoard.classList.remove('collapsed');
     if (tabName) switchBoardTab(tabName);
     if (window.innerWidth <= 1024) {
@@ -971,9 +998,16 @@
     askAiMode = Boolean(on);
     el.askAiToggle.classList.toggle('active', askAiMode);
     el.chatForm.classList.toggle('ai-mode', askAiMode);
-    el.chatInput.placeholder = askAiMode
-      ? `正在向 ${botName} 提问：查攻略、报销记账、总结账单...`
-      : '发消息给群友，直接粘贴美团/携程链接，或点左侧「✦ 问AI」/ 输入 @AI 唤起管家...';
+    const mobile = isMobileViewport();
+    if (askAiMode) {
+      el.chatInput.placeholder = mobile
+        ? `向 ${botName} 提问：查攻略 / 记账 / 结算...`
+        : `正在向 ${botName} 提问：查攻略、报销记账、总结账单...`;
+    } else {
+      el.chatInput.placeholder = mobile
+        ? '发消息、贴美团链接，或点左侧问AI...'
+        : '发消息给群友，直接粘贴美团/携程链接，或点左侧「✦ 问AI」/ 输入 @AI 唤起管家...';
+    }
   }
 
   // ---------- 发送群聊消息 ----------
@@ -1126,6 +1160,9 @@
 
   // 左侧管理员栏操作
   el.openLeftBtn.addEventListener('click', () => {
+    if (window.innerWidth <= 1024) {
+      el.rightBoard.classList.add('collapsed');
+    }
     el.leftSidebar.classList.remove('mobile-closed');
     el.mobileOverlay.classList.remove('hidden');
   });
@@ -1133,6 +1170,7 @@
   el.mobileOverlay.addEventListener('click', closeDrawers);
 
   el.newTripBtn.addEventListener('click', () => {
+    closeDrawers();
     el.newTripNameInput.value = '';
     el.newTripCreatorInput.value = profile.nickname || '团长';
     el.newTripModal.showModal();
@@ -1198,9 +1236,19 @@
   });
 
   // AI 配置弹窗
-  el.openAiConfigBtn.addEventListener('click', openAiConfigModal);
+  el.openAiConfigBtn.addEventListener('click', () => {
+    closeDrawers();
+    openAiConfigModal();
+  });
   el.aiConfigClose.addEventListener('click', () => el.aiConfigModal.close());
   el.aiConfigCancel.addEventListener('click', () => el.aiConfigModal.close());
+
+  // 点击弹窗遮罩空白处关闭（移动端单手操作更友好）
+  [el.adminLoginModal, el.newTripModal, el.aiConfigModal].forEach((dlg) => {
+    dlg.addEventListener('click', (e) => {
+      if (e.target === dlg) dlg.close();
+    });
+  });
 
   el.aiPresetBar.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-preset]');
@@ -1432,9 +1480,16 @@
   });
 
   el.chatInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // 手机触控键盘按 Enter 换行不误发，桌面端按 Enter 直接发送
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isTouchDevice()) {
       e.preventDefault();
       sendChatMessage();
+    }
+  });
+
+  el.chatInput.addEventListener('focus', () => {
+    if (isMobileViewport()) {
+      setTimeout(() => scrollFeedToBottom(false), 180);
     }
   });
 
@@ -1443,8 +1498,26 @@
     sendChatMessage();
   });
 
+  // 视口与软键盘尺寸变化监听
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewportHeight);
+  }
+  window.addEventListener('resize', () => {
+    syncViewportHeight();
+    updateAdminChrome();
+    if (currentTrip) renderHeader();
+    setAskAiMode(askAiMode);
+    if (window.innerWidth > 1024) {
+      el.mobileOverlay.classList.add('hidden');
+    } else if (el.rightBoard.classList.contains('collapsed') && el.leftSidebar.classList.contains('mobile-closed')) {
+      el.mobileOverlay.classList.add('hidden');
+    }
+  });
+
   // ---------- 启动初始化 ----------
   async function bootstrap() {
+    syncViewportHeight();
+    setAskAiMode(false);
     if (window.innerWidth <= 1024) {
       el.rightBoard.classList.add('collapsed');
     }
