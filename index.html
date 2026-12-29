@@ -133,6 +133,30 @@
           <button class="quick-chip" type="button" data-quick="itinerary">📋 整理行程板</button>
         </div>
 
+        <!-- 表情包与 Emoji 选择面板 -->
+        <div id="emojiPickerPanel" class="emoji-picker hidden">
+          <div class="emoji-picker-head">
+            <div class="emoji-picker-tabs">
+              <button class="ep-tab active" type="button" data-ep-tab="stickers">出游表情包</button>
+              <button class="ep-tab" type="button" data-ep-tab="emoji">常用 Emoji</button>
+              <button class="ep-tab" type="button" data-ep-tab="custom">我的收藏</button>
+            </div>
+            <button id="closeEmojiPickerBtn" class="icon-btn ep-close" type="button" aria-label="收起表情面板">×</button>
+          </div>
+          <div id="epStickersPane" class="ep-pane"></div>
+          <div id="epEmojiPane" class="ep-pane hidden"></div>
+          <div id="epCustomPane" class="ep-pane hidden">
+            <div class="ep-custom-bar">
+              <label class="btn btn-primary btn-xs upload-label">
+                + 添加我的表情包（支持 GIF）
+                <input id="customStickerInput" type="file" accept="image/*" multiple class="hidden" />
+              </label>
+              <span class="pane-hint">点击表情直接发送</span>
+            </div>
+            <div id="epCustomGrid" class="ep-custom-grid"></div>
+          </div>
+        </div>
+
         <!-- 待发送图片预览条 -->
         <div id="pendingImagesBar" class="pending-images hidden"></div>
 
@@ -146,6 +170,14 @@
             <span class="spark">✦</span>
             <span>问AI</span>
           </button>
+
+          <button
+            id="emojiPickerToggle"
+            class="img-pick-btn"
+            type="button"
+            title="表情包与 Emoji"
+            aria-label="表情包与 Emoji"
+          >😊</button>
 
           <label class="img-pick-btn" title="发送图片 / 手机拍照（最多 4 张，电脑支持 Ctrl+V 粘贴截图）" aria-label="发送图片">
             <span>📷</span>

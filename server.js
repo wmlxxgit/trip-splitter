@@ -32,7 +32,7 @@ function safeDirSegment(str) {
   return String(str || '').replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-function saveUploadedImage(tripId, dataUrl) {
+function saveUploadedImage(folderName, dataUrl, prefix = 'img') {
   const m = String(dataUrl || '').trim().match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=]+)$/i);
   if (!m) {
     const err = new Error('仅支持 JPG / PNG / WebP / GIF 格式图片');
@@ -48,17 +48,35 @@ function saveUploadedImage(tripId, dataUrl) {
     throw err;
   }
 
-  const tripSeg = safeDirSegment(tripId);
-  if (!tripSeg) {
-    const err = new Error('出游团标识无效');
+  const folderSeg = safeDirSegment(folderName);
+  if (!folderSeg) {
+    const err = new Error('目录标识无效');
     err.status = 400;
     throw err;
   }
-  const dir = path.join(UPLOADS_DIR, tripSeg);
+  const dir = path.join(UPLOADS_DIR, folderSeg);
   fs.mkdirSync(dir, { recursive: true });
-  const filename = `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const filename = `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
   fs.writeFileSync(path.join(dir, filename), buf);
-  return `/uploads/${tripSeg}/${filename}`;
+  return `/uploads/${folderSeg}/${filename}`;
+}
+
+function sanitizeStickerPayload(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const emoji = String(raw.emoji || '').trim().slice(0, 12);
+  const label = String(raw.label || '').trim().slice(0, 20);
+  if (!emoji && !label) return null;
+  const sub = String(raw.sub || '').trim().slice(0, 24);
+  const bg = /^#[0-9a-fA-F]{6}$/.test(String(raw.bg || '')) ? raw.bg : '#eff6ff';
+  const color = /^#[0-9a-fA-F]{6}$/.test(String(raw.color || '')) ? raw.color : '#1d4ed8';
+  return {
+    id: String(raw.id || '').slice(0, 32),
+    emoji,
+    label,
+    sub,
+    bg,
+    color
+  };
 }
 
 const FORBIDDEN_STATIC = new Set([
@@ -347,6 +365,13 @@ async function handleApi(req, res, urlObj) {
     return;
   }
 
+  // ---------- 上传自定义表情包（跨团复用，落盘 uploads/stickers/） ----------
+  if (pathname === '/api/stickers' && method === 'POST') {
+    const body = await readJsonBody(req);
+    const url = saveUploadedImage('stickers', body.dataUrl, 'stk');
+    return sendJson(res, 201, { ok: true, url });
+  }
+
   // ---------- 上传群聊图片（落盘 uploads/<tripId>/，轻量 URL 存消息 meta） ----------
   const uploadImgMatch = pathname.match(/^\/api\/trips\/([^/]+)\/images$/);
   if (uploadImgMatch && method === 'POST') {
@@ -354,11 +379,11 @@ async function handleApi(req, res, urlObj) {
     const trip = await db.getTripById(tripId);
     if (!trip) return sendJson(res, 404, { ok: false, error: '出游团不存在' });
     const body = await readJsonBody(req);
-    const url = saveUploadedImage(tripId, body.dataUrl);
+    const url = saveUploadedImage(tripId, body.dataUrl, 'img');
     return sendJson(res, 201, { ok: true, url });
   }
 
-  // ---------- 发送群聊消息（支持图文/纯图，按需自动唤起 AI 管家） ----------
+  // ---------- 发送群聊消息（支持图文/纯图/表情包，按需自动唤起 AI 管家） ----------
   const msgMatch = pathname.match(/^\/api\/trips\/([^/]+)\/messages$/);
   if (msgMatch && method === 'POST') {
     const tripId = decodeURIComponent(msgMatch[1]);
@@ -373,11 +398,12 @@ async function handleApi(req, res, urlObj) {
       .map((u) => String(u || '').trim())
       .filter((u) => {
         const m = u.match(UPLOAD_URL_REGEX);
-        return Boolean(m && m[1] === tripSeg);
+        return Boolean(m && (m[1] === tripSeg || m[1] === 'stickers'));
       });
+    const sticker = sanitizeStickerPayload(body.sticker);
 
-    if (!content && images.length === 0) {
-      return sendJson(res, 400, { ok: false, error: '请输入消息内容或选择图片' });
+    if (!content && images.length === 0 && !sticker) {
+      return sendJson(res, 400, { ok: false, error: '请输入消息内容或选择图片/表情' });
     }
 
     let member = trip.members.find((m) => m.id === body.memberId);
@@ -391,6 +417,8 @@ async function handleApi(req, res, urlObj) {
     const metaObj = {};
     if (body.askAi) metaObj.askAi = true;
     if (images.length > 0) metaObj.images = images;
+    if (body.isSticker && images.length === 1) metaObj.isSticker = true;
+    if (sticker) metaObj.sticker = sticker;
 
     const saved = await db.addMessage(tripId, {
       senderType: 'member',

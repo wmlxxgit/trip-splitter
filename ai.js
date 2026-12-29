@@ -1290,7 +1290,12 @@ async function handleAiReply(tripId, triggerMessage) {
         llmMessages.push({ role: 'assistant', content: m.content });
       } else {
         const imgs = m.meta && Array.isArray(m.meta.images) ? m.meta.images : [];
-        const baseText = m.content ? `[${m.senderName}]: ${m.content}` : `[${m.senderName}] 发送了 ${imgs.length} 张图片`;
+        const stk = m.meta && m.meta.sticker ? m.meta.sticker : null;
+        const baseText = m.content
+          ? `[${m.senderName}]: ${m.content}`
+          : stk
+            ? `[${m.senderName}] 发了一个表情包：${stk.emoji || ''} ${stk.label || ''}`.trim()
+            : `[${m.senderName}] 发送了 ${imgs.length} 张图片`;
         if (imgs.length > 0 && m.id === triggerMessage.id) {
           if (canTryVision) {
             const parts = [{ type: 'text', text: baseText }];

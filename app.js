@@ -1,10 +1,35 @@
 (() => {
   const STORAGE_PROFILE = 'ai_trip_profile_v1';
   const STORAGE_ADMIN_TOKEN = 'ai_trip_admin_token_v1';
+  const STORAGE_CUSTOM_STICKERS = 'ai_trip_custom_stickers_v1';
   const RECALL_WINDOW_MS = 10000;
   const AI_AUTO_COLLAPSE_MS = 10000;
   const AVATAR_EMOJIS = ['🧭', '🏔️', '🏖️', '🚗', '🏕️', '🍜', '📸', '🎒', '🐼', '🦊', '🐱', '🐶', '🌸', '⚡'];
   const AVATAR_COLORS = ['#2563eb', '#059669', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#4f46e5'];
+
+  const CHAT_EMOJIS = [
+    '😀', '😄', '😂', '🤣', '🥹', '😍', '🥰', '😎',
+    '🤩', '🤔', '😅', '😭', '😤', '🤯', '🥳', '😴',
+    '👍', '👏', '🙌', '🤝', '🙏', '👌', '✌️', '❤️',
+    '🔥', '✨', '🎉', '💯', '💸', '💰', '🧾', '📍',
+    '🚗', '✈️', '🚄', '🏨', '⛺', '🏖️', '🏔️', '🗺️',
+    '🍜', '🍲', '🍢', '🍻', '🧋', '📸', '🎒', '☀️'
+  ];
+
+  const BUILTIN_STICKERS = [
+    { id: 'go', emoji: '🚗', label: '出发啦！', sub: '全员冲冲冲', bg: '#eff6ff', color: '#1d4ed8' },
+    { id: 'paid', emoji: '🤑', label: '我先垫付', sub: '回头再AA~', bg: '#ecfdf5', color: '#047857' },
+    { id: 'settle', emoji: '💸', label: '求AA结算', sub: '钱包已空空', bg: '#fef2f2', color: '#b91c1c' },
+    { id: 'hotel', emoji: '🏨', label: '就订这家', sub: '酒店敲定啦', bg: '#fef3c7', color: '#b45309' },
+    { id: 'eat', emoji: '🍜', label: '干饭第一', sub: '先去吃顿好的', bg: '#fff7ed', color: '#c2410c' },
+    { id: 'photo', emoji: '📸', label: '拍拍拍！', sub: '出片预警', bg: '#f5f3ff', color: '#6d28d9' },
+    { id: 'tired', emoji: '🛌', label: '躺平摆烂', sub: '暴走太累了', bg: '#f1f5f9', color: '#334155' },
+    { id: 'wakeup', emoji: '⏰', label: '快起床！', sub: '别睡懒觉啦', bg: '#fef9c3', color: '#854d0e' },
+    { id: 'ok', emoji: '👍', label: '安排明白', sub: '完全没问题', bg: '#ecfeff', color: '#0e7490' },
+    { id: 'laugh', emoji: '😂', label: '笑死我了', sub: '哈哈哈哈哈', bg: '#fdf2f8', color: '#be185d' },
+    { id: 'thanks', emoji: '🙏', label: '感谢团长', sub: '辛苦安排！', bg: '#eef2ff', color: '#4338ca' },
+    { id: 'cheers', emoji: '🎉', label: '旅途愉快', sub: '开心每一天', bg: '#f0fdf4', color: '#15803d' }
+  ];
 
   // ---------- 基础工具 ----------
   const escapeHtml = (str) =>
@@ -302,6 +327,22 @@
   let manuallyExpandedAiIds = new Set(); // 用户手动点开过的 AI 对话，不再自动折叠
   let manuallyCollapsedAiIds = new Set(); // 用户手动收起过的 AI 对话
   let pendingImages = []; // [{ id, previewUrl, serverUrl, uploading }]
+  let customStickers = loadCustomStickers();
+
+  function loadCustomStickers() {
+    try {
+      const list = JSON.parse(localStorage.getItem(STORAGE_CUSTOM_STICKERS) || '[]');
+      return Array.isArray(list) ? list.filter((u) => typeof u === 'string' && u.startsWith('/uploads/')) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveCustomStickers() {
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_STICKERS, JSON.stringify(customStickers.slice(0, 36)));
+    } catch (_) {}
+  }
 
   // 受邀加入临时状态
   let gateTargetTrip = null;
@@ -362,6 +403,14 @@
     headerAdminBtn: document.getElementById('headerAdminBtn'),
 
     messageFeed: document.getElementById('messageFeed'),
+    emojiPickerPanel: document.getElementById('emojiPickerPanel'),
+    emojiPickerToggle: document.getElementById('emojiPickerToggle'),
+    closeEmojiPickerBtn: document.getElementById('closeEmojiPickerBtn'),
+    epStickersPane: document.getElementById('epStickersPane'),
+    epEmojiPane: document.getElementById('epEmojiPane'),
+    epCustomPane: document.getElementById('epCustomPane'),
+    customStickerInput: document.getElementById('customStickerInput'),
+    epCustomGrid: document.getElementById('epCustomGrid'),
     pendingImagesBar: document.getElementById('pendingImagesBar'),
     chatForm: document.getElementById('chatForm'),
     askAiToggle: document.getElementById('askAiToggle'),
@@ -896,8 +945,11 @@
 
     const msgImages =
       !isAi && msg.meta && Array.isArray(msg.meta.images) ? msg.meta.images.filter(Boolean) : [];
+    const msgSticker = !isAi && msg.meta && msg.meta.sticker ? msg.meta.sticker : null;
+    const isCustomStickerImg =
+      !isAi && Boolean(msg.meta && msg.meta.isSticker) && msgImages.length === 1 && !String(msg.content || '').trim();
     const imagesHtml =
-      msgImages.length > 0
+      msgImages.length > 0 && !isCustomStickerImg
         ? `<div class="msg-images ${msgImages.length === 1 ? 'count-1' : 'count-multi'}">
             ${msgImages
               .map(
@@ -921,9 +973,22 @@
       recallBtnHtml = `<button class="recall-btn" type="button" data-recall-msg="${escapeHtml(msg.id)}" data-created-at="${Number(msg.createdAt || 0)}">撤回 (${remainSec}s)</button>`;
     }
 
-    // AI 消息折叠控制区
+    // AI 消息折叠控制区 / 大表情包无外框展示
     let aiMetaCtrlHtml = '';
     let contentWrapHtml = `<div class="msg-bubble${mediaOnlyClass}">${bubbleContentHtml}</div>${renderActionCardsHtml(msg.meta)}`;
+
+    if (msgSticker && !hasText) {
+      const sBg = /^#[0-9a-fA-F]{6}$/.test(String(msgSticker.bg || '')) ? msgSticker.bg : '#eff6ff';
+      const sColor = /^#[0-9a-fA-F]{6}$/.test(String(msgSticker.color || '')) ? msgSticker.color : '#1d4ed8';
+      contentWrapHtml = `
+        <div class="msg-sticker-card" style="background:${escapeHtml(sBg)};color:${escapeHtml(sColor)};">
+          <div class="msg-sticker-emoji">${escapeHtml(msgSticker.emoji || '✨')}</div>
+          <div class="msg-sticker-label">${escapeHtml(msgSticker.label || '')}</div>
+          ${msgSticker.sub ? `<div class="msg-sticker-sub">${escapeHtml(msgSticker.sub)}</div>` : ''}
+        </div>`;
+    } else if (isCustomStickerImg) {
+      contentWrapHtml = `<img class="msg-sticker-img" src="${escapeHtml(msgImages[0])}" data-lightbox-src="${escapeHtml(msgImages[0])}" alt="表情包" loading="lazy" />`;
+    }
 
     if (isAi) {
       const isLatestAi = msg.id === getLatestAiMessageId();
@@ -1523,6 +1588,96 @@
   function closeLightbox() {
     el.imageLightbox.classList.add('hidden');
     el.lightboxImg.src = '';
+  }
+
+  // ---------- 表情包与 Emoji 面板 ----------
+  function renderEmojiPickerContent() {
+    el.epStickersPane.innerHTML = `<div class="ep-sticker-grid">${BUILTIN_STICKERS.map(
+      (s) => `
+      <button type="button" class="ep-sticker-btn" data-send-sticker="${escapeHtml(s.id)}" style="background:${escapeHtml(s.bg)};color:${escapeHtml(s.color)};">
+        <span class="ep-sticker-emoji">${escapeHtml(s.emoji)}</span>
+        <span class="ep-sticker-label">${escapeHtml(s.label)}</span>
+      </button>`
+    ).join('')}</div>`;
+
+    el.epEmojiPane.innerHTML = `<div class="ep-emoji-grid">${CHAT_EMOJIS.map(
+      (em) => `<button type="button" class="ep-emoji-btn" data-insert-emoji="${escapeHtml(em)}">${escapeHtml(em)}</button>`
+    ).join('')}</div>`;
+
+    renderCustomStickersGrid();
+  }
+
+  function renderCustomStickersGrid() {
+    if (customStickers.length === 0) {
+      el.epCustomGrid.innerHTML =
+        '<div class="empty-pane" style="grid-column:1/-1;padding:22px 12px;">还没有收藏自定义表情包，点上方「+ 添加我的表情包」上传手机里的 GIF 或表情图吧！</div>';
+      return;
+    }
+    el.epCustomGrid.innerHTML = customStickers
+      .map(
+        (url, idx) => `
+        <div class="ep-custom-item" data-send-custom-sticker="${escapeHtml(url)}">
+          <img src="${escapeHtml(url)}" alt="自定义表情" loading="lazy" />
+          <button type="button" class="ep-custom-del" data-del-custom-sticker="${idx}" aria-label="删除收藏">×</button>
+        </div>`
+      )
+      .join('');
+  }
+
+  function switchEmojiTab(tab) {
+    el.emojiPickerPanel.querySelectorAll('.ep-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.epTab === tab);
+    });
+    el.epStickersPane.classList.toggle('hidden', tab !== 'stickers');
+    el.epEmojiPane.classList.toggle('hidden', tab !== 'emoji');
+    el.epCustomPane.classList.toggle('hidden', tab !== 'custom');
+  }
+
+  function toggleEmojiPicker(forceOpen = null) {
+    const willOpen = forceOpen !== null ? forceOpen : el.emojiPickerPanel.classList.contains('hidden');
+    el.emojiPickerPanel.classList.toggle('hidden', !willOpen);
+    el.emojiPickerToggle.classList.toggle('active', willOpen);
+  }
+
+  function insertEmojiAtCursor(emoji) {
+    const ta = el.chatInput;
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    ta.value = ta.value.slice(0, start) + emoji + ta.value.slice(end);
+    const pos = start + emoji.length;
+    ta.focus();
+    ta.setSelectionRange(pos, pos);
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight, 120) + 'px';
+  }
+
+  async function sendStickerMessage({ sticker = null, imageUrl = '' }) {
+    if (!currentTrip) return;
+    const myMemberId = getMyMemberId();
+    if (!myMemberId) {
+      showToast('请先填写你的名字加入该出游团');
+      return;
+    }
+    toggleEmojiPicker(false);
+    try {
+      const payload = {
+        memberId: myMemberId,
+        content: '',
+        askAi: false
+      };
+      if (sticker) payload.sticker = sticker;
+      if (imageUrl) {
+        payload.images = [imageUrl];
+        payload.isSticker = true;
+      }
+      const res = await api(`/api/trips/${encodeURIComponent(currentTrip.id)}/messages`, {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      appendMessageIfNew(res.message);
+    } catch (err) {
+      showToast(err.message || '发送表情包失败');
+    }
   }
 
   // ---------- 发送群聊消息 ----------
@@ -2145,10 +2300,82 @@
     }
   });
 
-  // 底部输入、选图/贴图与唤起 AI
+  // 底部输入、表情包、选图/贴图与唤起 AI
   el.askAiToggle.addEventListener('click', () => {
     setAskAiMode(!askAiMode);
     el.chatInput.focus();
+  });
+
+  el.emojiPickerToggle.addEventListener('click', () => toggleEmojiPicker());
+  el.closeEmojiPickerBtn.addEventListener('click', () => toggleEmojiPicker(false));
+
+  el.emojiPickerPanel.addEventListener('click', (e) => {
+    const tabBtn = e.target.closest('[data-ep-tab]');
+    if (tabBtn) {
+      switchEmojiTab(tabBtn.dataset.epTab);
+      return;
+    }
+
+    const emBtn = e.target.closest('[data-insert-emoji]');
+    if (emBtn) {
+      insertEmojiAtCursor(emBtn.dataset.insertEmoji);
+      return;
+    }
+
+    const stkBtn = e.target.closest('[data-send-sticker]');
+    if (stkBtn) {
+      const stk = BUILTIN_STICKERS.find((s) => s.id === stkBtn.dataset.sendSticker);
+      if (stk) sendStickerMessage({ sticker: stk });
+      return;
+    }
+
+    const delCustom = e.target.closest('[data-del-custom-sticker]');
+    if (delCustom) {
+      e.stopPropagation();
+      const idx = Number(delCustom.dataset.delCustomSticker);
+      if (Number.isInteger(idx) && idx >= 0 && idx < customStickers.length) {
+        customStickers.splice(idx, 1);
+        saveCustomStickers();
+        renderCustomStickersGrid();
+      }
+      return;
+    }
+
+    const sendCustom = e.target.closest('[data-send-custom-sticker]');
+    if (sendCustom) {
+      sendStickerMessage({ imageUrl: sendCustom.dataset.sendCustomSticker });
+    }
+  });
+
+  el.customStickerInput.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []).filter((f) => f && f.type.startsWith('image/'));
+    el.customStickerInput.value = '';
+    if (files.length === 0) return;
+
+    for (const file of files.slice(0, 6)) {
+      try {
+        const dataUrl = await compressChatImageFile(file);
+        const res = await api('/api/stickers', {
+          method: 'POST',
+          body: JSON.stringify({ dataUrl })
+        });
+        if (res.url && !customStickers.includes(res.url)) {
+          customStickers.unshift(res.url);
+          saveCustomStickers();
+          renderCustomStickersGrid();
+        }
+      } catch (err) {
+        showToast(err.message || '上传表情包失败');
+      }
+    }
+    showToast('已添加到我的表情包收藏，点击即可发送');
+  });
+
+  // 点击消息区时自动收起表情面板
+  el.messageFeed.addEventListener('click', () => {
+    if (!el.emojiPickerPanel.classList.contains('hidden')) {
+      toggleEmojiPicker(false);
+    }
   });
 
   el.chatImageInput.addEventListener('change', (e) => {
@@ -2256,6 +2483,7 @@
   // ---------- 启动初始化 ----------
   async function bootstrap() {
     syncViewportHeight();
+    renderEmojiPickerContent();
     setAskAiMode(false);
     if (window.innerWidth <= 1024) {
       el.rightBoard.classList.add('collapsed');
