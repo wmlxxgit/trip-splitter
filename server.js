@@ -6,6 +6,7 @@ const db = require('./db');
 const auth = require('./auth');
 const sse = require('./sse');
 const ai = require('./ai');
+const fx = require('./fx');
 const { computeSettlement } = require('./settlement');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -482,6 +483,80 @@ async function handleApi(req, res, urlObj) {
     const tripId = decodeURIComponent(expDelMatch[1]);
     const expId = decodeURIComponent(expDelMatch[2]);
     const trip = await db.deleteExpense(tripId, expId);
+    const settlement = computeSettlement(trip);
+    sse.broadcast(tripId, 'context_update', { trip, settlement });
+    return sendJson(res, 200, { ok: true, trip, settlement });
+  }
+
+  // ---------- 查询实时汇率（境外游/港澳台游换算） ----------
+  if (pathname === '/api/fx/rates' && method === 'GET') {
+    const rates = await fx.getSupportedRates();
+    return sendJson(res, 200, { ok: true, ...rates });
+  }
+
+  // ---------- 多币种记账直通接口 ----------
+  const expAddMatch = pathname.match(/^\/api\/trips\/([^/]+)\/expenses$/);
+  if (expAddMatch && method === 'POST') {
+    const tripId = decodeURIComponent(expAddMatch[1]);
+    const body = await readJsonBody(req);
+    const rawAmount = Number(body.amount !== undefined ? body.amount : body.amountYuan);
+    const fxInfo = await fx.convertToCny(rawAmount, body.currency || 'CNY');
+    const tripBefore = await db.getTripById(tripId);
+    if (!tripBefore) return sendJson(res, 404, { ok: false, error: '出游团不存在' });
+    const participantIds =
+      Array.isArray(body.participantIds) && body.participantIds.length > 0
+        ? body.participantIds
+        : tripBefore.members.map((m) => m.id);
+    const { expense, trip } = await db.createExpense(tripId, {
+      title: body.title,
+      amountCents: fxInfo.amountCents,
+      currency: fxInfo.currency,
+      originalAmountCents: fxInfo.originalAmountCents,
+      fxRate: fxInfo.fxRate,
+      payerId: body.payerId,
+      participantIds,
+      category: body.category || '其他',
+      date: body.date || '',
+      note: body.note || '',
+      link: body.link || ''
+    });
+    const settlement = computeSettlement(trip);
+    sse.broadcast(tripId, 'context_update', { trip, settlement });
+    return sendJson(res, 201, { ok: true, expense, fx: fxInfo, trip, settlement });
+  }
+
+  // ---------- 管理员设置 / 清除置顶公告与集合倒计时 ----------
+  const annMatch = pathname.match(/^\/api\/trips\/([^/]+)\/announcement$/);
+  if (annMatch && method === 'PUT') {
+    auth.requireAdmin(req);
+    const tripId = decodeURIComponent(annMatch[1]);
+    const body = await readJsonBody(req);
+    const trip = await db.updateAnnouncement(tripId, body);
+    const settlement = computeSettlement(trip);
+    sse.broadcast(tripId, 'context_update', { trip, settlement });
+    return sendJson(res, 200, { ok: true, announcement: trip.context.announcement, trip, settlement });
+  }
+
+  // ---------- 保存结构化按天行程卡片 ----------
+  const itMatch = pathname.match(/^\/api\/trips\/([^/]+)\/itinerary$/);
+  if (itMatch && method === 'PUT') {
+    const tripId = decodeURIComponent(itMatch[1]);
+    const body = await readJsonBody(req);
+    const trip = await db.updateItineraryPlan(tripId, {
+      itineraryDays: Array.isArray(body.days) ? body.days : undefined,
+      itineraryMd: body.itineraryMd !== undefined ? body.itineraryMd : undefined
+    });
+    const settlement = computeSettlement(trip);
+    sse.broadcast(tripId, 'context_update', { trip, settlement });
+    return sendJson(res, 200, { ok: true, trip, settlement });
+  }
+
+  // ---------- 行程站点完成打卡勾选 ----------
+  const itDoneMatch = pathname.match(/^\/api\/trips\/([^/]+)\/itinerary\/toggle-done$/);
+  if (itDoneMatch && method === 'POST') {
+    const tripId = decodeURIComponent(itDoneMatch[1]);
+    const body = await readJsonBody(req);
+    const trip = await db.toggleItineraryItemDone(tripId, body.dayId, body.itemId, Boolean(body.done));
     const settlement = computeSettlement(trip);
     sse.broadcast(tripId, 'context_update', { trip, settlement });
     return sendJson(res, 200, { ok: true, trip, settlement });

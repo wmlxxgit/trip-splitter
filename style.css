@@ -2517,3 +2517,511 @@ textarea:focus {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* =========================================================
+   B 组行程中协作：置顶公告倒计时 / 拍小票记账 / 汇率换算 / 按天行程导航
+   ========================================================= */
+
+/* 1. 置顶公告 & 集合倒计时横幅 */
+.announcement-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 18px;
+  background: linear-gradient(90deg, #fffbeb 0%, #fef3c7 100%);
+  border-bottom: 1px solid #fde68a;
+  color: #78350f;
+  font-size: 13px;
+  z-index: 5;
+}
+
+.announcement-bar.collapsed {
+  padding: 5px 18px;
+}
+
+.ann-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ann-icon {
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.ann-content {
+  min-width: 0;
+  flex: 1;
+}
+
+.ann-text {
+  font-weight: 600;
+  color: #78350f;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.announcement-bar.collapsed .ann-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ann-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #92400e;
+}
+
+.announcement-bar.collapsed .ann-meta {
+  display: none;
+}
+
+.ann-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ann-countdown.arrived {
+  background: #dc2626;
+}
+
+.ann-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #b45309;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ann-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ann-btn {
+  border: 1px solid #fcd34d;
+  background: rgba(255, 255, 255, 0.78);
+  color: #92400e;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ann-btn:hover {
+  background: #ffffff;
+}
+
+/* 2. 拍小票识图记账快捷入口 */
+.quick-chip-receipt {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+  font-weight: 600;
+}
+
+.quick-chip-receipt:hover {
+  background: #d1fae5;
+  border-color: #6ee7b7;
+}
+
+.msg-receipt-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.receipt-ocr-btn {
+  border: 1px solid #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.4;
+  transition: background-color 0.12s ease;
+}
+
+.receipt-ocr-btn:hover {
+  background: #d1fae5;
+}
+
+.msg-row.mine .receipt-ocr-btn {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.8);
+  color: #047857;
+}
+
+.pending-receipt-btn {
+  margin-left: auto;
+  align-self: center;
+  border: 1px solid #6ee7b7;
+  background: #ecfdf5;
+  color: #047857;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 11px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pending-receipt-btn:hover {
+  background: #d1fae5;
+}
+
+.pending-receipt-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 3. 多币种实时汇率速算 & 外币原价徽标 */
+.fx-box {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+
+.fx-toggle-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  background: #f8fafc;
+  border: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+}
+
+.fx-toggle-bar:hover {
+  background: #f1f5f9;
+}
+
+.fx-calc-body {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.fx-calc-row {
+  display: flex;
+  gap: 8px;
+}
+
+.fx-calc-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fx-calc-row select {
+  width: 122px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  background: #fff;
+}
+
+.fx-result-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.fx-result-val {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.fx-orig-tag {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* 4. 行程按天时间轴卡片 + 高德/百度一键导航 */
+.it-day-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
+  scrollbar-width: none;
+}
+
+.it-day-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.it-day-pill {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.it-day-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.it-day-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 12px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+
+.it-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.it-day-badge {
+  display: inline-block;
+  background: #eef2ff;
+  color: #4f46e5;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  margin-right: 6px;
+}
+
+.it-day-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.it-day-progress {
+  font-size: 11px;
+  font-weight: 600;
+  color: #059669;
+  background: #ecfdf5;
+  padding: 2px 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.it-stop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.it-stop-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #f1f5f9;
+  transition: opacity 0.15s ease;
+}
+
+.it-stop-item.done {
+  opacity: 0.65;
+  background: #f0fdf4;
+  border-color: #dcfce7;
+}
+
+.it-stop-check {
+  margin-top: 3px;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+  accent-color: #10b981;
+  flex-shrink: 0;
+}
+
+.it-stop-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.it-stop-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.it-stop-time {
+  font-size: 11px;
+  font-weight: 700;
+  color: #2563eb;
+  background: #dbeafe;
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.it-stop-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.it-stop-item.done .it-stop-name {
+  text-decoration: line-through;
+  color: #64748b;
+}
+
+.it-stop-cost {
+  font-size: 11px;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+
+.it-stop-note {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.it-stop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.it-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.it-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid transparent;
+}
+
+.it-nav-amap {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.it-nav-amap:hover {
+  background: #dbeafe;
+}
+
+.it-nav-baidu {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+
+.it-nav-baidu:hover {
+  background: #dcfce7;
+}
+
+.it-edit-btn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 5px;
+}
+
+.it-edit-btn:hover {
+  color: var(--primary);
+}
+
+.it-legacy-tip {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #eef2ff;
+  color: #4338ca;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .announcement-bar {
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+
+  .announcement-bar.collapsed {
+    padding: 4px 12px;
+  }
+}

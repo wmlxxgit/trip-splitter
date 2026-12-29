@@ -302,6 +302,64 @@
     return html.join('');
   }
 
+  const CURRENCY_SYMBOLS = {
+    CNY: '¥', HKD: 'HK$', MOP: 'MOP$', TWD: 'NT$', JPY: 'JP¥',
+    KRW: '₩', THB: '฿', SGD: 'S$', MYR: 'RM', USD: '$',
+    EUR: '€', GBP: '£', AUD: 'A$', CAD: 'C$'
+  };
+
+  function formatForeignBadge(exp) {
+    if (!exp || !exp.currency || exp.currency === 'CNY') return '';
+    const sym = CURRENCY_SYMBOLS[exp.currency] || `${exp.currency} `;
+    const val = Number(exp.originalAmountCents || 0) / 100;
+    const isZeroDec = exp.currency === 'JPY' || exp.currency === 'KRW';
+    const numStr = isZeroDec && Math.abs(val - Math.round(val)) < 0.005
+      ? Math.round(val).toLocaleString('en-US')
+      : val.toFixed(2);
+    const rateNum = Number(exp.fxRate || 0);
+    const rateStr = rateNum > 0 ? ` · 汇率 ${Number(rateNum.toFixed(4))}` : '';
+    return `原价 ${sym}${numStr}${rateStr}`;
+  }
+
+  function buildAmapUrl(place) {
+    return `https://uri.amap.com/search?keyword=${encodeURIComponent(String(place || '').trim())}&src=trip_splitter`;
+  }
+
+  function buildBaiduMapUrl(place) {
+    return `https://api.map.baidu.com/geocoder?address=${encodeURIComponent(String(place || '').trim())}&output=html&src=trip_splitter`;
+  }
+
+  function formatCountdownText(targetMs) {
+    const t = Number(targetMs || 0);
+    if (!t) return '';
+    const diff = t - Date.now();
+    if (diff <= 0) return '已到集合时间';
+    const totalSec = Math.floor(diff / 1000);
+    const days = Math.floor(totalSec / 86400);
+    const hours = Math.floor((totalSec % 86400) / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    if (days > 0) return `距集合 ${days}天 ${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+    return `距集合 ${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+  }
+
+  function toDatetimeLocalValue(ms) {
+    if (!ms) return '';
+    const d = new Date(Number(ms));
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  const RECEIPT_OCR_PROMPT =
+    '请帮我识别这张小票/付款截图里的商户名称、消费明细、币种和实付总金额（若为外币请自动按实时汇率折算人民币），并调用 add_expense 帮我入账（默认全员均摊，付款人是我）。';
+
+  let activeItineraryDayFilter = 'all';
+  let announcementCollapsed = false;
+  let fxRatesData = null;
+  let editingStopCtx = null; // { dayId, itemId } or null
+
   // ---------- 客户端状态 ----------
   function loadProfile() {
     try {
@@ -404,11 +462,14 @@
     currentTripSub: document.getElementById('currentTripSub'),
     aiStatusDot: document.getElementById('aiStatusDot'),
     myProfileBtn: document.getElementById('myProfileBtn'),
+    openAnnModalBtn: document.getElementById('openAnnModalBtn'),
     copyInviteBtn: document.getElementById('copyInviteBtn'),
     toggleBoardBtn: document.getElementById('toggleBoardBtn'),
     headerAdminBtn: document.getElementById('headerAdminBtn'),
 
+    announcementBar: document.getElementById('announcementBar'),
     messageFeed: document.getElementById('messageFeed'),
+    receiptImageInput: document.getElementById('receiptImageInput'),
     emojiPickerPanel: document.getElementById('emojiPickerPanel'),
     emojiPickerToggle: document.getElementById('emojiPickerToggle'),
     closeEmojiPickerBtn: document.getElementById('closeEmojiPickerBtn'),
@@ -431,10 +492,18 @@
     tabItinerary: document.getElementById('tabItinerary'),
     tabBill: document.getElementById('tabBill'),
     tabMembers: document.getElementById('tabMembers'),
+    addItineraryStopBtn: document.getElementById('addItineraryStopBtn'),
     copyItineraryBtn: document.getElementById('copyItineraryBtn'),
     itineraryContent: document.getElementById('itineraryContent'),
     boardTotal: document.getElementById('boardTotal'),
     askAiSettleBtn: document.getElementById('askAiSettleBtn'),
+    fxToggleBtn: document.getElementById('fxToggleBtn'),
+    fxToggleArrow: document.getElementById('fxToggleArrow'),
+    fxCalcBody: document.getElementById('fxCalcBody'),
+    fxAmountInput: document.getElementById('fxAmountInput'),
+    fxCurrencySelect: document.getElementById('fxCurrencySelect'),
+    fxResultText: document.getElementById('fxResultText'),
+    fxRateMeta: document.getElementById('fxRateMeta'),
     copyBillTextBtn: document.getElementById('copyBillTextBtn'),
     boardTransfers: document.getElementById('boardTransfers'),
     boardExpCount: document.getElementById('boardExpCount'),
@@ -493,6 +562,29 @@
     lightboxImg: document.getElementById('lightboxImg'),
     lightboxOriginLink: document.getElementById('lightboxOriginLink'),
     lightboxCloseBtn: document.getElementById('lightboxCloseBtn'),
+
+    announcementModal: document.getElementById('announcementModal'),
+    announcementForm: document.getElementById('announcementForm'),
+    annModalClose: document.getElementById('annModalClose'),
+    annModalCancel: document.getElementById('annModalCancel'),
+    annClearBtn: document.getElementById('annClearBtn'),
+    annTextInput: document.getElementById('annTextInput'),
+    annTimeInput: document.getElementById('annTimeInput'),
+    annLocationInput: document.getElementById('annLocationInput'),
+
+    itineraryStopModal: document.getElementById('itineraryStopModal'),
+    itineraryStopForm: document.getElementById('itineraryStopForm'),
+    itStopModalTitle: document.getElementById('itStopModalTitle'),
+    itStopClose: document.getElementById('itStopClose'),
+    itStopCancel: document.getElementById('itStopCancel'),
+    itStopDeleteBtn: document.getElementById('itStopDeleteBtn'),
+    itStopDayNum: document.getElementById('itStopDayNum'),
+    itStopTime: document.getElementById('itStopTime'),
+    itStopDayTitle: document.getElementById('itStopDayTitle'),
+    itStopTitle: document.getElementById('itStopTitle'),
+    itStopLocation: document.getElementById('itStopLocation'),
+    itStopCost: document.getElementById('itStopCost'),
+    itStopNote: document.getElementById('itStopNote'),
 
     toast: document.getElementById('toast')
   };
@@ -583,14 +675,17 @@
     if (isAdmin) {
       el.leftSidebar.classList.remove('hidden');
       el.openLeftBtn.classList.remove('hidden');
+      el.openAnnModalBtn.classList.remove('hidden');
       el.headerAdminBtn.textContent = mobile ? '⚙' : '⚙ AI配置';
       el.headerAdminBtn.title = '配置 AI 管家';
     } else {
       el.leftSidebar.classList.add('hidden');
       el.openLeftBtn.classList.add('hidden');
+      el.openAnnModalBtn.classList.add('hidden');
       el.headerAdminBtn.textContent = mobile ? '管理' : '管理员';
       el.headerAdminBtn.title = '管理员登录';
     }
+    renderAnnouncementBar();
   }
 
   // ---------- 受邀加入逻辑 ----------
@@ -740,6 +835,7 @@
         const linkBtn = urls[0]
           ? `<a class="link-pill-btn" href="${escapeHtml(urls[0])}" target="_blank" rel="noopener noreferrer">打开${escapeHtml(detectPlatformLabel(urls[0]))}链接 ↗</a>`
           : '';
+        const fxBadge = formatForeignBadge(exp);
         return `
           <div class="action-card action-card-exp">
             <div class="action-card-head">
@@ -747,6 +843,7 @@
               <span class="action-card-amount">${formatYuan(exp.amountCents)}</span>
             </div>
             <div class="action-card-title">${escapeHtml(exp.title)}</div>
+            ${fxBadge ? `<div style="margin-bottom:6px;"><span class="fx-orig-tag">💱 ${escapeHtml(fxBadge)}</span></div>` : ''}
             <div class="action-card-meta">
               <span>付款人：<strong>${escapeHtml(card.payerName || '')}</strong></span>
               <span>分摊：${escapeHtml((card.participantNames || []).join('、'))}</span>
@@ -794,10 +891,14 @@
       }
 
       if (card.type === 'itinerary') {
+        const summaryText =
+          card.dayCount > 0
+            ? `📋 已更新行程板（${card.dayCount} 天 · ${card.stopCount || 0} 站含导航）`
+            : '📋 已同步更新「行程攻略板」';
         return `
           <div class="action-card" style="border-left:4px solid #7c3aed;">
             <div class="action-card-head" style="margin-bottom:0;">
-              <span style="font-size:13px;font-weight:700;color:#6d28d9;">📋 已同步更新「行程攻略板」</span>
+              <span style="font-size:13px;font-weight:700;color:#6d28d9;">${escapeHtml(summaryText)}</span>
               <button class="btn btn-ghost btn-xs" type="button" data-open-itinerary-tab="1">立即查看</button>
             </div>
           </div>`;
@@ -996,6 +1097,9 @@
                   `<img class="msg-img-thumb" src="${escapeHtml(src)}" data-lightbox-src="${escapeHtml(src)}" alt="聊天图片" loading="lazy" />`
               )
               .join('')}
+          </div>
+          <div class="msg-receipt-bar">
+            <button class="receipt-ocr-btn" type="button" data-ocr-receipt-imgs="${escapeHtml(JSON.stringify(msgImages))}">🧾 AI识票记账</button>
           </div>`
         : '';
 
@@ -1149,6 +1253,16 @@
         if (hint) hint.textContent = `${Math.ceil(remain / 1000)}s后折叠`;
       }
     });
+
+    // 3. 顶部集合公告倒计时刷新
+    const cdEl = el.announcementBar && el.announcementBar.querySelector('[data-ann-target]');
+    if (cdEl) {
+      const targetMs = Number(cdEl.dataset.annTarget || 0);
+      if (targetMs > 0) {
+        cdEl.textContent = `⏱ ${formatCountdownText(targetMs)}`;
+        cdEl.classList.toggle('arrived', targetMs <= now);
+      }
+    }
   }
 
   setInterval(tickMessageTimers, 500);
@@ -1342,25 +1456,190 @@
     });
   }
 
+  // ---------- 顶部置顶公告 & 集合倒计时渲染 ----------
+  function renderAnnouncementBar() {
+    if (!el.announcementBar) return;
+    const ann = currentTrip && currentTrip.context && currentTrip.context.announcement;
+    if (!ann || !ann.text) {
+      el.announcementBar.classList.add('hidden');
+      el.announcementBar.innerHTML = '';
+      return;
+    }
+    el.announcementBar.classList.remove('hidden');
+    el.announcementBar.classList.toggle('collapsed', announcementCollapsed);
+    const hasTarget = Number(ann.targetTime) > 0;
+    const isArrived = hasTarget && Number(ann.targetTime) <= Date.now();
+    const targetStr = hasTarget
+      ? new Date(Number(ann.targetTime)).toLocaleString('zh-CN', {
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false
+        })
+      : '';
+    const locHtml = ann.location
+      ? `<a class="ann-nav-link" href="${escapeHtml(buildAmapUrl(ann.location))}" target="_blank" rel="noopener noreferrer">📍 ${escapeHtml(ann.location)}（导航 ↗）</a>`
+      : '';
+    const cdHtml = hasTarget
+      ? `<span class="ann-countdown ${isArrived ? 'arrived' : ''}" data-ann-target="${Number(ann.targetTime)}">⏱ ${escapeHtml(formatCountdownText(ann.targetTime))}</span><span>集合时间：${escapeHtml(targetStr)}</span>`
+      : '';
+
+    el.announcementBar.innerHTML = `
+      <div class="ann-left">
+        <span class="ann-icon">📢</span>
+        <div class="ann-content">
+          <div class="ann-text">${escapeHtml(ann.text)}</div>
+          ${cdHtml || locHtml ? `<div class="ann-meta">${cdHtml}${locHtml}</div>` : ''}
+        </div>
+      </div>
+      <div class="ann-actions">
+        ${isAdmin ? '<button class="ann-btn" type="button" data-ann-edit="1">编辑</button>' : ''}
+        <button class="ann-btn" type="button" data-ann-collapse="1">${announcementCollapsed ? '展开' : '收起'}</button>
+      </div>
+    `;
+  }
+
+  // ---------- 行程按天时间轴卡片 + 高德/百度一键导航 ----------
+  function renderItineraryPane() {
+    if (!currentTrip) return;
+    const days = (currentTrip.context && Array.isArray(currentTrip.context.itineraryDays)
+      ? currentTrip.context.itineraryDays
+      : []);
+    const md = (currentTrip.context && currentTrip.context.itineraryMd) || '';
+
+    if (days.length > 0) {
+      if (activeItineraryDayFilter !== 'all' && !days.some((d) => String(d.day) === String(activeItineraryDayFilter))) {
+        activeItineraryDayFilter = 'all';
+      }
+      const tabsHtml = `
+        <div class="it-day-tabs">
+          <button class="it-day-pill ${activeItineraryDayFilter === 'all' ? 'active' : ''}" type="button" data-it-day-filter="all">全部 (${days.length}天)</button>
+          ${days
+            .map(
+              (d) =>
+                `<button class="it-day-pill ${String(activeItineraryDayFilter) === String(d.day) ? 'active' : ''}" type="button" data-it-day-filter="${d.day}">Day ${d.day}</button>`
+            )
+            .join('')}
+        </div>`;
+
+      const visibleDays =
+        activeItineraryDayFilter === 'all'
+          ? days
+          : days.filter((d) => String(d.day) === String(activeItineraryDayFilter));
+
+      const cardsHtml = visibleDays
+        .map((d) => {
+          const items = Array.isArray(d.items) ? d.items : [];
+          const doneCount = items.filter((it) => it.done).length;
+          const itemsHtml =
+            items.length === 0
+              ? '<div class="pane-hint" style="padding:6px 2px;">当天暂无站点，点击右上角「+ 加一站」补充</div>'
+              : items
+                  .map((it) => {
+                    const navPlace = it.location || it.title;
+                    return `
+                      <div class="it-stop-item ${it.done ? 'done' : ''}">
+                        <input
+                          class="it-stop-check"
+                          type="checkbox"
+                          data-toggle-stop-done="1"
+                          data-day-id="${escapeHtml(d.id)}"
+                          data-stop-id="${escapeHtml(it.id)}"
+                          ${it.done ? 'checked' : ''}
+                          title="打卡标记已完成"
+                        />
+                        <div class="it-stop-body">
+                          <div class="it-stop-top">
+                            ${it.time ? `<span class="it-stop-time">${escapeHtml(it.time)}</span>` : ''}
+                            <span class="it-stop-name">${escapeHtml(it.title)}</span>
+                            ${it.cost ? `<span class="it-stop-cost">${escapeHtml(it.cost)}</span>` : ''}
+                          </div>
+                          ${it.note ? `<div class="it-stop-note">${escapeHtml(it.note)}</div>` : ''}
+                          <div class="it-stop-foot">
+                            <div class="it-nav-group">
+                              <a class="it-nav-btn it-nav-amap" href="${escapeHtml(buildAmapUrl(navPlace))}" target="_blank" rel="noopener noreferrer">🧭 高德导航 ↗</a>
+                              <a class="it-nav-btn it-nav-baidu" href="${escapeHtml(buildBaiduMapUrl(navPlace))}" target="_blank" rel="noopener noreferrer">🗺 百度地图 ↗</a>
+                            </div>
+                            <button class="it-edit-btn" type="button" data-edit-stop="1" data-day-id="${escapeHtml(d.id)}" data-stop-id="${escapeHtml(it.id)}">编辑</button>
+                          </div>
+                        </div>
+                      </div>`;
+                  })
+                  .join('');
+
+          return `
+            <div class="it-day-card">
+              <div class="it-day-head">
+                <div style="min-width:0;">
+                  <span class="it-day-badge">Day ${d.day}</span>
+                  <span class="it-day-title">${escapeHtml(d.title || '')}</span>
+                  ${d.date ? `<span class="pane-hint" style="margin-left:5px;">${escapeHtml(d.date)}</span>` : ''}
+                </div>
+                <span class="it-day-progress">${doneCount}/${items.length} 已打卡</span>
+              </div>
+              <div class="it-stop-list">${itemsHtml}</div>
+            </div>`;
+        })
+        .join('');
+
+      el.itineraryContent.innerHTML = tabsHtml + cardsHtml;
+      return;
+    }
+
+    if (md && md.trim()) {
+      el.itineraryContent.innerHTML = `
+        <div class="md-content">${renderMarkdown(md)}</div>
+        <div class="it-legacy-tip">
+          <span>可升级为按天打卡 + 一键导航卡片</span>
+          <button class="btn btn-primary btn-xs" type="button" data-upgrade-itinerary="1">AI 一键转换</button>
+        </div>`;
+    } else {
+      el.itineraryContent.innerHTML =
+        '<div class="empty-pane">还没有沉淀行程攻略。<br/>点右上角「+ 加一站」手动添加，或在群里点「📍 查路线攻略」「📋 整理行程板」，AI 会自动生成按天时间轴与高德/百度一键导航卡片。</div>';
+    }
+  }
+
+  // ---------- 实时汇率速算 ----------
+  async function loadFxRates() {
+    if (fxRatesData) {
+      updateFxCalc();
+      return;
+    }
+    try {
+      fxRatesData = await api('/api/fx/rates');
+      updateFxCalc();
+    } catch (_) {
+      el.fxRateMeta.textContent = '汇率加载失败';
+    }
+  }
+
+  function updateFxCalc() {
+    if (!fxRatesData || !Array.isArray(fxRatesData.currencies)) return;
+    const code = el.fxCurrencySelect.value || 'JPY';
+    const amt = Number(el.fxAmountInput.value);
+    const meta = fxRatesData.currencies.find((c) => c.code === code);
+    if (!meta) return;
+    const rmb = Number.isFinite(amt) && amt > 0 ? amt * meta.cnyPerUnit : 0;
+    el.fxResultText.textContent = `≈ ¥${rmb.toFixed(2)}`;
+    const srcText = fxRatesData.source === 'live' ? '实时汇率' : '参考汇率';
+    el.fxRateMeta.textContent = `1 ${code} ≈ ¥${Number(meta.cnyPerUnit.toFixed(4))}（${srcText}）`;
+  }
+
   // ---------- 右侧任务看板渲染 ----------
   function renderRightBoard() {
     if (!currentTrip || !currentSettlement) return;
     const s = currentSettlement;
 
+    renderAnnouncementBar();
     el.billBadge.textContent = formatYuan(s.totalCents);
     el.memberBadge.textContent = String(currentTrip.members.length);
     el.boardTotal.textContent = formatYuan(s.totalCents);
     el.boardExpCount.textContent = `${currentTrip.expenses.length} 笔`;
     el.boardInviteCode.textContent = currentTrip.inviteCode || '------';
 
-    // Tab 1: 行程攻略
-    const md = currentTrip.context && currentTrip.context.itineraryMd;
-    if (md && md.trim()) {
-      el.itineraryContent.innerHTML = `<div class="md-content">${renderMarkdown(md)}</div>`;
-    } else {
-      el.itineraryContent.innerHTML =
-        '<div class="empty-pane">还没有沉淀行程攻略。<br/>在群里点「📍 查路线攻略」或「📋 整理行程板」，AI 会自动把路线、酒店和注意事项整理到这里。</div>';
-    }
+    // Tab 1: 行程攻略（按天时间轴 + 一键导航）
+    renderItineraryPane();
 
     // Tab 2: 转账方案
     if (s.transfers.length === 0) {
@@ -1402,12 +1681,14 @@
           const linkHtml = urls[0]
             ? `<a class="inline-link" style="font-size:12px;" href="${escapeHtml(urls[0])}" target="_blank" rel="noopener noreferrer">打开${escapeHtml(detectPlatformLabel(urls[0]))}链接 ↗</a>`
             : '';
+          const fxBadge = formatForeignBadge(e);
           return `
             <div class="mini-card">
               <div class="mini-card-row">
                 <strong>${escapeHtml(e.title)}</strong>
                 <strong>${formatYuan(e.amountCents)}</strong>
               </div>
+              ${fxBadge ? `<div><span class="fx-orig-tag">💱 ${escapeHtml(fxBadge)}</span></div>` : ''}
               <div class="mini-card-row" style="margin-top:4px;">
                 <span class="pane-hint">${escapeHtml(payer ? payer.name : '未知')} 付款 · ${escapeHtml(e.category)} · ${escapeHtml(e.date || '')}</span>
                 <button class="link-btn danger-text" type="button" data-undo-expense="${escapeHtml(e.id)}">撤回</button>
@@ -1588,15 +1869,18 @@
       return;
     }
     el.pendingImagesBar.classList.remove('hidden');
-    el.pendingImagesBar.innerHTML = pendingImages
-      .map(
-        (item) => `
-        <div class="pending-img-item ${item.uploading ? 'uploading' : ''}">
-          <img src="${escapeHtml(item.previewUrl)}" alt="待发送图片" />
-          <button class="pending-img-rm" type="button" data-rm-pending-img="${escapeHtml(item.id)}" aria-label="移除">×</button>
-        </div>`
-      )
-      .join('');
+    const anyUploading = pendingImages.some((p) => p.uploading);
+    el.pendingImagesBar.innerHTML =
+      pendingImages
+        .map(
+          (item) => `
+          <div class="pending-img-item ${item.uploading ? 'uploading' : ''}">
+            <img src="${escapeHtml(item.previewUrl)}" alt="待发送图片" />
+            <button class="pending-img-rm" type="button" data-rm-pending-img="${escapeHtml(item.id)}" aria-label="移除">×</button>
+          </div>`
+        )
+        .join('') +
+      `<button class="pending-receipt-btn" type="button" data-send-pending-receipt="1" ${anyUploading ? 'disabled' : ''}>🧾 识票记账发送</button>`;
   }
 
   async function handleSelectedImages(fileList) {
@@ -1740,17 +2024,19 @@
   }
 
   // ---------- 发送群聊消息 ----------
-  async function sendChatMessage(overrideText = null, forceAi = null) {
+  async function sendChatMessage(overrideText = null, forceAi = null, overrideImages = null) {
     if (!currentTrip) return;
     const text = (overrideText !== null ? overrideText : el.chatInput.value).trim();
-    const usePendingImgs = overrideText === null;
+    const usePendingImgs = overrideImages === null && overrideText === null;
     if (usePendingImgs && pendingImages.some((p) => p.uploading)) {
       showToast('图片正在上传，请稍候一秒再发送');
       return;
     }
-    const images = usePendingImgs
-      ? pendingImages.map((p) => p.serverUrl).filter(Boolean)
-      : [];
+    const images = Array.isArray(overrideImages)
+      ? overrideImages.filter(Boolean)
+      : usePendingImgs
+        ? pendingImages.map((p) => p.serverUrl).filter(Boolean)
+        : [];
     if (!text && images.length === 0) return;
 
     const myMemberId = getMyMemberId();
@@ -2220,10 +2506,290 @@
     btn.addEventListener('click', () => switchBoardTab(btn.dataset.tab));
   });
 
+  function openAnnouncementModal() {
+    if (!currentTrip || !isAdmin) return;
+    const ann = (currentTrip.context && currentTrip.context.announcement) || null;
+    el.annTextInput.value = ann ? ann.text || '' : '';
+    el.annTimeInput.value = ann && ann.targetTime ? toDatetimeLocalValue(ann.targetTime) : '';
+    el.annLocationInput.value = ann ? ann.location || '' : '';
+    el.annClearBtn.classList.toggle('hidden', !ann || !ann.text);
+    el.announcementModal.showModal();
+  }
+
+  function openItineraryStopModal(dayId = '', itemId = '') {
+    if (!currentTrip) return;
+    const days = (currentTrip.context && Array.isArray(currentTrip.context.itineraryDays)
+      ? currentTrip.context.itineraryDays
+      : []);
+    editingStopCtx = null;
+    if (dayId && itemId) {
+      const d = days.find((x) => x.id === dayId);
+      const it = d && Array.isArray(d.items) ? d.items.find((x) => x.id === itemId) : null;
+      if (d && it) {
+        editingStopCtx = { dayId: d.id, itemId: it.id };
+        el.itStopModalTitle.textContent = '编辑行程站点';
+        el.itStopDayNum.value = String(d.day || 1);
+        el.itStopDayTitle.value = d.title || '';
+        el.itStopTime.value = it.time || '';
+        el.itStopTitle.value = it.title || '';
+        el.itStopLocation.value = it.location || '';
+        el.itStopCost.value = it.cost || '';
+        el.itStopNote.value = it.note || '';
+        el.itStopDeleteBtn.classList.remove('hidden');
+        el.itineraryStopModal.showModal();
+        return;
+      }
+    }
+    el.itStopModalTitle.textContent = '添加行程站点';
+    const defaultDay =
+      activeItineraryDayFilter !== 'all'
+        ? Number(activeItineraryDayFilter) || 1
+        : days.length > 0
+          ? days[days.length - 1].day
+          : 1;
+    const matchedDay = days.find((x) => x.day === defaultDay);
+    el.itStopDayNum.value = String(defaultDay);
+    el.itStopDayTitle.value = matchedDay ? matchedDay.title || '' : '';
+    el.itStopTime.value = '';
+    el.itStopTitle.value = '';
+    el.itStopLocation.value = '';
+    el.itStopCost.value = '';
+    el.itStopNote.value = '';
+    el.itStopDeleteBtn.classList.add('hidden');
+    el.itineraryStopModal.showModal();
+  }
+
+  async function saveStructuredDays(nextDays) {
+    if (!currentTrip) return;
+    const res = await api(`/api/trips/${encodeURIComponent(currentTrip.id)}/itinerary`, {
+      method: 'PUT',
+      body: JSON.stringify({ days: nextDays })
+    });
+    currentTrip = res.trip;
+    currentSettlement = res.settlement;
+    renderRightBoard();
+  }
+
+  el.openAnnModalBtn.addEventListener('click', openAnnouncementModal);
+  el.annModalClose.addEventListener('click', () => el.announcementModal.close());
+  el.annModalCancel.addEventListener('click', () => el.announcementModal.close());
+
+  el.announcementForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentTrip || !isAdmin) return;
+    const text = el.annTextInput.value.trim();
+    if (!text) return showToast('请填写公告内容');
+    const timeVal = el.annTimeInput.value;
+    const targetTime = timeVal ? new Date(timeVal).getTime() : 0;
+    const location = el.annLocationInput.value.trim();
+    try {
+      const res = await api(`/api/trips/${encodeURIComponent(currentTrip.id)}/announcement`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          text,
+          targetTime: Number.isFinite(targetTime) && targetTime > 0 ? targetTime : 0,
+          location,
+          updatedBy: profile.nickname || '管理员'
+        })
+      });
+      currentTrip = res.trip;
+      currentSettlement = res.settlement;
+      announcementCollapsed = false;
+      renderAnnouncementBar();
+      el.announcementModal.close();
+      showToast('已发布置顶公告');
+    } catch (err) {
+      showToast(err.message || '发布公告失败');
+    }
+  });
+
+  el.annClearBtn.addEventListener('click', async () => {
+    if (!currentTrip || !isAdmin) return;
+    if (!confirm('确定清除当前置顶公告吗？')) return;
+    try {
+      const res = await api(`/api/trips/${encodeURIComponent(currentTrip.id)}/announcement`, {
+        method: 'PUT',
+        body: JSON.stringify({ text: '' })
+      });
+      currentTrip = res.trip;
+      currentSettlement = res.settlement;
+      renderAnnouncementBar();
+      el.announcementModal.close();
+      showToast('已清除置顶公告');
+    } catch (err) {
+      showToast(err.message || '清除失败');
+    }
+  });
+
+  el.announcementBar.addEventListener('click', (e) => {
+    if (e.target.closest('[data-ann-edit]')) {
+      openAnnouncementModal();
+      return;
+    }
+    if (e.target.closest('[data-ann-collapse]')) {
+      announcementCollapsed = !announcementCollapsed;
+      renderAnnouncementBar();
+    }
+  });
+
+  el.addItineraryStopBtn.addEventListener('click', () => openItineraryStopModal());
+  el.itStopClose.addEventListener('click', () => el.itineraryStopModal.close());
+  el.itStopCancel.addEventListener('click', () => el.itineraryStopModal.close());
+
+  el.itineraryStopForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentTrip) return;
+    const dayNum = Math.max(1, Math.min(30, Number(el.itStopDayNum.value) || 1));
+    const dayTitle = el.itStopDayTitle.value.trim() || `第 ${dayNum} 天行程`;
+    const stopData = {
+      time: el.itStopTime.value.trim(),
+      title: el.itStopTitle.value.trim(),
+      location: el.itStopLocation.value.trim(),
+      cost: el.itStopCost.value.trim(),
+      note: el.itStopNote.value.trim()
+    };
+    if (!stopData.title) return showToast('请填写站点名称');
+
+    const days = JSON.parse(
+      JSON.stringify((currentTrip.context && currentTrip.context.itineraryDays) || [])
+    );
+
+    if (editingStopCtx) {
+      let existingDone = false;
+      for (const d of days) {
+        if (d.id === editingStopCtx.dayId) {
+          const idx = (d.items || []).findIndex((x) => x.id === editingStopCtx.itemId);
+          if (idx !== -1) {
+            existingDone = Boolean(d.items[idx].done);
+            if (d.day === dayNum) {
+              d.title = dayTitle || d.title;
+              d.items[idx] = { ...d.items[idx], ...stopData };
+              editingStopCtx = null;
+            } else {
+              d.items.splice(idx, 1);
+            }
+          }
+        }
+      }
+      if (editingStopCtx) {
+        let targetDay = days.find((d) => d.day === dayNum);
+        if (!targetDay) {
+          targetDay = { day: dayNum, title: dayTitle, date: '', items: [] };
+          days.push(targetDay);
+        }
+        targetDay.items.push({ ...stopData, done: existingDone });
+      }
+    } else {
+      let targetDay = days.find((d) => d.day === dayNum);
+      if (!targetDay) {
+        targetDay = { day: dayNum, title: dayTitle, date: '', items: [] };
+        days.push(targetDay);
+      } else if (dayTitle && (!targetDay.title || targetDay.title === `第 ${dayNum} 天`)) {
+        targetDay.title = dayTitle;
+      }
+      targetDay.items.push({ ...stopData, done: false });
+    }
+
+    const cleaned = days
+      .filter((d) => d.items && d.items.length > 0)
+      .sort((a, b) => a.day - b.day);
+
+    try {
+      await saveStructuredDays(cleaned);
+      el.itineraryStopModal.close();
+      showToast('行程站点已保存');
+    } catch (err) {
+      showToast(err.message || '保存行程失败');
+    }
+  });
+
+  el.itStopDeleteBtn.addEventListener('click', async () => {
+    if (!currentTrip || !editingStopCtx) return;
+    if (!confirm('确定删除这一站行程吗？')) return;
+    const days = JSON.parse(
+      JSON.stringify((currentTrip.context && currentTrip.context.itineraryDays) || [])
+    );
+    days.forEach((d) => {
+      if (d.id === editingStopCtx.dayId && Array.isArray(d.items)) {
+        d.items = d.items.filter((x) => x.id !== editingStopCtx.itemId);
+      }
+    });
+    const cleaned = days.filter((d) => d.items && d.items.length > 0);
+    try {
+      await saveStructuredDays(cleaned);
+      el.itineraryStopModal.close();
+      showToast('已删除该行程站点');
+    } catch (err) {
+      showToast(err.message || '删除失败');
+    }
+  });
+
+  // 汇率速算小工具事件
+  el.fxToggleBtn.addEventListener('click', () => {
+    const isHidden = el.fxCalcBody.classList.toggle('hidden');
+    el.fxToggleArrow.textContent = isHidden ? '展开 ▾' : '收起 ▴';
+    if (!isHidden) loadFxRates();
+  });
+  el.fxAmountInput.addEventListener('input', updateFxCalc);
+  el.fxCurrencySelect.addEventListener('change', updateFxCalc);
+
+  // 行程看板卡片交互（按天切换 / 编辑 / 升级旧攻略 / 打卡勾选）
+  el.itineraryContent.addEventListener('click', (e) => {
+    const pill = e.target.closest('[data-it-day-filter]');
+    if (pill) {
+      activeItineraryDayFilter = pill.dataset.itDayFilter || 'all';
+      renderItineraryPane();
+      return;
+    }
+    const editBtn = e.target.closest('[data-edit-stop]');
+    if (editBtn) {
+      openItineraryStopModal(editBtn.dataset.dayId, editBtn.dataset.stopId);
+      return;
+    }
+    const upgradeBtn = e.target.closest('[data-upgrade-itinerary]');
+    if (upgradeBtn) {
+      sendChatMessage('请把我们右侧当前的文字版行程攻略，转换为按天结构化卡片（调用 update_itinerary 并传入 days 参数，给每站补全可导航地名 location）。', true);
+      if (window.innerWidth <= 1024) closeDrawers();
+    }
+  });
+
+  el.itineraryContent.addEventListener('change', async (e) => {
+    const chk = e.target.closest('[data-toggle-stop-done]');
+    if (!chk || !currentTrip) return;
+    try {
+      const res = await api(`/api/trips/${encodeURIComponent(currentTrip.id)}/itinerary/toggle-done`, {
+        method: 'POST',
+        body: JSON.stringify({
+          dayId: chk.dataset.dayId,
+          itemId: chk.dataset.stopId,
+          done: chk.checked
+        })
+      });
+      currentTrip = res.trip;
+      currentSettlement = res.settlement;
+      renderItineraryPane();
+    } catch (err) {
+      chk.checked = !chk.checked;
+      showToast(err.message || '打卡状态更新失败');
+    }
+  });
+
   el.copyItineraryBtn.addEventListener('click', async () => {
-    const md = currentTrip && currentTrip.context && currentTrip.context.itineraryMd;
-    if (!md) return showToast('行程攻略板还是空的');
-    await copyText(md);
+    const days = currentTrip && currentTrip.context && currentTrip.context.itineraryDays;
+    let text = currentTrip && currentTrip.context && currentTrip.context.itineraryMd;
+    if ((!text || !text.trim()) && Array.isArray(days) && days.length > 0) {
+      text = days
+        .map((d) => {
+          const head = `【Day ${d.day}】${d.title || ''}${d.date ? ` (${d.date})` : ''}`;
+          const lines = (d.items || []).map(
+            (it) => `- ${it.done ? '✅' : '⬜'} ${it.time ? it.time + ' ' : ''}${it.title}${it.cost ? ` (${it.cost})` : ''}${it.note ? ` · ${it.note}` : ''}`
+          );
+          return [head, ...lines].join('\n');
+        })
+        .join('\n\n');
+    }
+    if (!text || !text.trim()) return showToast('行程攻略板还是空的');
+    await copyText(text);
     showToast('行程攻略已复制');
   });
 
@@ -2242,6 +2808,24 @@
     const lightboxTrigger = e.target.closest('[data-lightbox-src]');
     if (lightboxTrigger) {
       openLightbox(lightboxTrigger.dataset.lightboxSrc);
+      return;
+    }
+
+    const ocrBtn = e.target.closest('[data-ocr-receipt-imgs]');
+    if (ocrBtn && currentTrip) {
+      let imgs = [];
+      try {
+        imgs = JSON.parse(ocrBtn.dataset.ocrReceiptImgs || '[]');
+      } catch (_) {}
+      if (Array.isArray(imgs) && imgs.length > 0) {
+        ocrBtn.disabled = true;
+        showToast('正在将账单图片发给 AI 管家识图记账...');
+        try {
+          await sendChatMessage(RECEIPT_OCR_PROMPT, true, imgs.slice(0, 4));
+        } finally {
+          ocrBtn.disabled = false;
+        }
+      }
       return;
     }
 
@@ -2464,11 +3048,49 @@
     }
   });
 
-  el.pendingImagesBar.addEventListener('click', (e) => {
+  el.pendingImagesBar.addEventListener('click', async (e) => {
     const rm = e.target.closest('[data-rm-pending-img]');
-    if (!rm) return;
-    pendingImages = pendingImages.filter((p) => p.id !== rm.dataset.rmPendingImg);
-    renderPendingImages();
+    if (rm) {
+      pendingImages = pendingImages.filter((p) => p.id !== rm.dataset.rmPendingImg);
+      renderPendingImages();
+      return;
+    }
+    const ocrSend = e.target.closest('[data-send-pending-receipt]');
+    if (ocrSend && currentTrip) {
+      if (pendingImages.some((p) => p.uploading)) {
+        return showToast('图片正在上传，请稍候一秒');
+      }
+      const urls = pendingImages.map((p) => p.serverUrl).filter(Boolean);
+      if (urls.length === 0) return;
+      const customNote = el.chatInput.value.trim();
+      const prompt = customNote ? `${RECEIPT_OCR_PROMPT}\n补充说明：${customNote}` : RECEIPT_OCR_PROMPT;
+      el.chatInput.value = '';
+      el.chatInput.style.height = 'auto';
+      pendingImages = [];
+      renderPendingImages();
+      await sendChatMessage(prompt, true, urls);
+    }
+  });
+
+  // 专用「拍小票记账」选图后自动上传并一键唤起 AI 识图入账
+  el.receiptImageInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    el.receiptImageInput.value = '';
+    if (!file || !currentTrip) return;
+    if (!file.type || !file.type.startsWith('image/')) {
+      return showToast('请选择小票或付款截图图片');
+    }
+    showToast('正在上传小票并召唤 AI 识图记账...');
+    try {
+      const dataUrl = await compressChatImageFile(file);
+      const res = await api(`/api/trips/${encodeURIComponent(currentTrip.id)}/images`, {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl })
+      });
+      await sendChatMessage(RECEIPT_OCR_PROMPT, true, [res.url]);
+    } catch (err) {
+      showToast(err.message || '小票上传失败');
+    }
   });
 
   // 支持电脑端直接 Ctrl+V 粘贴截图到群聊输入框
@@ -2501,11 +3123,15 @@
   document.querySelectorAll('.quick-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
       const kind = btn.dataset.quick;
+      if (kind === 'receipt') {
+        el.receiptImageInput.click();
+        return;
+      }
       setAskAiMode(true);
       if (kind === 'settle') {
         sendChatMessage('请帮我们汇总目前的所有花费，给出每人均摊明细和最优转账方案。', true);
       } else if (kind === 'itinerary') {
-        sendChatMessage('请根据我们目前的聊天讨论，把路线、酒店和注意事项整理更新到右侧「行程攻略板」。', true);
+        sendChatMessage('请根据我们目前的聊天讨论，把路线、酒店和注意事项按天整理成带导航的行程卡片更新到右侧「行程攻略板」。', true);
       } else if (kind === 'hotel') {
         el.chatInput.value = '帮我们联网查一下酒店推荐和参考价（地点 / 入住日期 / 预算）：';
         el.chatInput.focus();
@@ -2513,7 +3139,7 @@
         el.chatInput.value = '帮我们规划一下这次出游的路线和美食住宿攻略：';
         el.chatInput.focus();
       } else if (kind === 'expense') {
-        el.chatInput.value = '帮我记一笔：我付了 ';
+        el.chatInput.value = '帮我记一笔（支持外币自动算汇率，如 12000 日元）：我付了 ';
         el.chatInput.focus();
       }
     });

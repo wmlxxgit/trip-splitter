@@ -18,8 +18,10 @@ const DEFAULT_SYSTEM_PROMPT = `你是「AI出游管家」，正在一个多人�
 1. 行前规划与实时联网查价：
    - 当群成员询问最新景点开放时间、门票、交通、美食或天气攻略时，主动调用 web_search 联网核查。
    - 当群成员查找酒店/民宿信息或比价（如美团、携程、去哪儿）时，优先调用 search_hotels 工具联网搜索参考房价、评分与亮点，并生成带美团/携程/去哪儿/高德一键比价直达按钮的酒店卡片；如果成员发来具体网页链接，可调用 fetch_webpage 读取详情。严禁凭空编造实时价格，须明确标注“参考价区间”，并提醒成员点击卡片按钮核对实时含券价。
-   - 每当商定出有价值的路线、酒店或待办清单时，主动调用 update_itinerary 工具整理并更新到右侧「行程攻略板」。
-2. 行中记账：当群成员提到自己付了钱、买单、请记一笔（可能附带美团/携程等分享链接）时，精准识别消费项目、金额、付款人、参与分摊成员（未特别说明时默认全员平摊）、分类与链接，立即调用 add_expense 工具落库；如果记错可调用 delete_expense 撤回。
+   - 每当商定出有价值的路线、酒店或每日行程时，主动调用 update_itinerary 工具整理并更新到右侧「行程攻略板」；请优先传入按天结构化参数 days（每天包含具体时间 time、站点名 title、可导航具体地名 location、参考花费 cost 与贴士 note），系统会自动渲染按天时间轴卡片及高德/百度一键导航按钮。
+2. 行中记账、拍小票识图与多币种换算：
+   - 当群成员提到自己付了钱、买单、请记一笔（可能附带美团/携程分享链接，或发来小票/餐厅账单/付款截图）时，精准识别消费项目/商户名、实付总金额（看小票时优先认准实付/合计/Total，忽略找零与余额）、币种、付款人、参与分摊成员（未特别说明默认全员平摊）与分类，立即调用 add_expense 工具落库；如果记错可调用 delete_expense 撤回。
+   - 遇到境外或港澳台外币消费（如日元 JPY、港币 HKD、泰铢 THB、韩元 KRW、美元 USD、欧元 EUR 等），直接在 add_expense 中传入 currency 与 amount 原币种金额，系统会自动按实时汇率折算人民币统一入账；如果成员只是询问汇率换算，请调用 convert_currency 工具获取实时换算结果。
 3. 行后结算：当成员要求查账、汇总或结算时，必须调用 get_settlement_summary 工具获取系统精确到「分」的计算结果（严禁自行心算金额），再用清晰易懂的方式总结每人实付、应摊、应收应付以及最少转账次数方案。
 4. 回答风格：亲切、高效、条理清晰（善用 Markdown 列表与表格），每次回复紧扣当前出游团的成员与真实数据；当联网搜索返回了真实图片（images）时，可在正文中穿插引用搜索返回的真实图片（格式：![图片说明](thumbUrl)，严禁凭空编造不存在的图片链接），系统同时会在回复下方自动附带实景配图画廊。`;
 
@@ -290,6 +292,36 @@ async function initDatabase() {
     'sender_avatar',
     `ALTER TABLE messages ADD COLUMN sender_avatar MEDIUMTEXT AFTER sender_color`
   );
+  await ensureColumn(
+    safeDbName,
+    'expenses',
+    'currency',
+    `ALTER TABLE expenses ADD COLUMN currency VARCHAR(12) NOT NULL DEFAULT 'CNY' AFTER amount_cents`
+  );
+  await ensureColumn(
+    safeDbName,
+    'expenses',
+    'original_amount_cents',
+    `ALTER TABLE expenses ADD COLUMN original_amount_cents INT NOT NULL DEFAULT 0 AFTER currency`
+  );
+  await ensureColumn(
+    safeDbName,
+    'expenses',
+    'fx_rate',
+    `ALTER TABLE expenses ADD COLUMN fx_rate DECIMAL(12,6) NOT NULL DEFAULT 1.000000 AFTER original_amount_cents`
+  );
+  await ensureColumn(
+    safeDbName,
+    'trip_context',
+    'itinerary_json',
+    `ALTER TABLE trip_context ADD COLUMN itinerary_json MEDIUMTEXT AFTER itinerary_md`
+  );
+  await ensureColumn(
+    safeDbName,
+    'trip_context',
+    'announcement_json',
+    `ALTER TABLE trip_context ADD COLUMN announcement_json MEDIUMTEXT AFTER itinerary_json`
+  );
 
   // 确保存在 global 默认 AI 配置行（默认开启内置免费联网搜索）
   await pool.query(
@@ -318,7 +350,7 @@ async function assembleTrips(tripRows, conn = pool) {
     ids
   );
   const [expenseRows] = await conn.query(
-    `SELECT id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, link, created_at
+    `SELECT id, trip_id, title, amount_cents, currency, original_amount_cents, fx_rate, payer_id, participant_ids, category, expense_date, note, link, created_at
      FROM expenses WHERE trip_id IN (${placeholders}) ORDER BY created_at ASC`,
     ids
   );
@@ -327,7 +359,7 @@ async function assembleTrips(tripRows, conn = pool) {
     ids
   );
   const [ctxRows] = await conn.query(
-    `SELECT trip_id, itinerary_md, conversation_summary, last_summarized_at, updated_at
+    `SELECT trip_id, itinerary_md, itinerary_json, announcement_json, conversation_summary, last_summarized_at, updated_at
      FROM trip_context WHERE trip_id IN (${placeholders})`,
     ids
   );
@@ -347,10 +379,17 @@ async function assembleTrips(tripRows, conn = pool) {
   const expensesByTrip = new Map();
   expenseRows.forEach((e) => {
     if (!expensesByTrip.has(e.trip_id)) expensesByTrip.set(e.trip_id, []);
+    const amountCents = Number(e.amount_cents);
+    const currency = String(e.currency || 'CNY').toUpperCase();
+    const originalAmountCents = Number(e.original_amount_cents) > 0 ? Number(e.original_amount_cents) : amountCents;
+    const fxRate = Number(e.fx_rate) > 0 ? Number(e.fx_rate) : 1;
     expensesByTrip.get(e.trip_id).push({
       id: e.id,
       title: e.title,
-      amountCents: Number(e.amount_cents),
+      amountCents,
+      currency,
+      originalAmountCents,
+      fxRate,
       payerId: e.payer_id,
       participantIds: safeParseJson(e.participant_ids, []),
       category: e.category || '其他',
@@ -368,8 +407,17 @@ async function assembleTrips(tripRows, conn = pool) {
 
   const ctxByTrip = new Map();
   ctxRows.forEach((c) => {
+    const parsedDays = safeParseJson(c.itinerary_json, null);
+    const itineraryDays = Array.isArray(parsedDays)
+      ? parsedDays
+      : parsedDays && Array.isArray(parsedDays.days)
+        ? parsedDays.days
+        : [];
+    const announcement = safeParseJson(c.announcement_json, null);
     ctxByTrip.set(c.trip_id, {
       itineraryMd: c.itinerary_md || '',
+      itineraryDays,
+      announcement: announcement && announcement.text ? announcement : null,
       conversationSummary: c.conversation_summary || '',
       lastSummarizedAt: Number(c.last_summarized_at || 0),
       updatedAt: Number(c.updated_at || 0)
@@ -385,6 +433,8 @@ async function assembleTrips(tripRows, conn = pool) {
     settledTransfers: settledByTrip.get(t.id) || {},
     context: ctxByTrip.get(t.id) || {
       itineraryMd: '',
+      itineraryDays: [],
+      announcement: null,
       conversationSummary: '',
       lastSummarizedAt: 0,
       updatedAt: 0
@@ -702,10 +752,19 @@ async function createExpense(tripId, body = {}) {
     if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
 
     const now = Date.now();
+    const currency = String(body.currency || 'CNY').trim().toUpperCase().slice(0, 12) || 'CNY';
+    const rawOriginal = Math.round(Number(body.originalAmountCents));
+    const originalAmountCents = Number.isFinite(rawOriginal) && rawOriginal > 0 ? rawOriginal : amountCents;
+    const rawRate = Number(body.fxRate);
+    const fxRate = Number.isFinite(rawRate) && rawRate > 0 ? Number(rawRate.toFixed(6)) : 1;
+
     const record = {
       id: body.id || uid(),
       title: title.slice(0, 120),
       amountCents,
+      currency,
+      originalAmountCents,
+      fxRate,
       payerId: body.payerId,
       participantIds: Array.isArray(body.participantIds) ? body.participantIds : [],
       category: String(body.category || '其他').slice(0, 32),
@@ -715,13 +774,16 @@ async function createExpense(tripId, body = {}) {
     };
 
     await conn.query(
-      `INSERT INTO expenses (id, trip_id, title, amount_cents, payer_id, participant_ids, category, expense_date, note, link, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO expenses (id, trip_id, title, amount_cents, currency, original_amount_cents, fx_rate, payer_id, participant_ids, category, expense_date, note, link, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         record.id,
         tripId,
         record.title,
         record.amountCents,
+        record.currency,
+        record.originalAmountCents,
+        record.fxRate,
         record.payerId,
         JSON.stringify(record.participantIds),
         record.category,
@@ -981,7 +1043,61 @@ async function deleteAiMessage(tripId, messageId) {
   }
 }
 
-// ---------- 项目任务上下文（行程板 + 摘要） ----------
+// ---------- 项目任务上下文（结构化行程板 + 公告倒计时 + 摘要） ----------
+function normalizeItineraryDays(rawDays) {
+  if (!Array.isArray(rawDays)) return [];
+  return rawDays
+    .slice(0, 30)
+    .map((d, idx) => {
+      const dayNum = Number(d && d.day) > 0 ? Math.round(Number(d.day)) : idx + 1;
+      const items = Array.isArray(d && d.items)
+        ? d.items
+            .slice(0, 40)
+            .map((it) => {
+              const title = String((it && it.title) || '').trim().slice(0, 80);
+              if (!title) return null;
+              return {
+                id: String((it && it.id) || '').trim() || 'stop_' + uid().slice(3),
+                time: String((it && it.time) || '').trim().slice(0, 24),
+                title,
+                location: String((it && it.location) || '').trim().slice(0, 120),
+                cost: String((it && it.cost) || '').trim().slice(0, 40),
+                note: String((it && it.note) || '').trim().slice(0, 200),
+                done: Boolean(it && it.done)
+              };
+            })
+            .filter(Boolean)
+        : [];
+      return {
+        id: String((d && d.id) || '').trim() || 'day_' + uid().slice(3),
+        day: dayNum,
+        title: String((d && d.title) || `第 ${dayNum} 天`).trim().slice(0, 80),
+        date: String((d && d.date) || '').trim().slice(0, 20),
+        items
+      };
+    })
+    .filter((d) => d.title || d.items.length > 0);
+}
+
+function itineraryDaysToMarkdown(days) {
+  if (!Array.isArray(days) || days.length === 0) return '';
+  return days
+    .map((d) => {
+      const header = `### Day ${d.day}${d.date ? ` (${d.date})` : ''} · ${d.title}`;
+      const lines = (d.items || []).map((it) => {
+        const parts = [];
+        if (it.time) parts.push(`**${it.time}**`);
+        parts.push(it.title);
+        if (it.location && it.location !== it.title) parts.push(`📍${it.location}`);
+        if (it.cost) parts.push(`💰${it.cost}`);
+        if (it.note) parts.push(`（${it.note}）`);
+        return `- ${it.done ? '[x]' : '[ ]'} ${parts.join(' ')}`;
+      });
+      return [header, ...lines].join('\n');
+    })
+    .join('\n\n');
+}
+
 async function updateItinerary(tripId, itineraryMd) {
   const now = Date.now();
   await pool.query(
@@ -989,6 +1105,86 @@ async function updateItinerary(tripId, itineraryMd) {
      VALUES (?, ?, '', 0, ?)
      ON DUPLICATE KEY UPDATE itinerary_md = VALUES(itinerary_md), updated_at = VALUES(updated_at)`,
     [tripId, String(itineraryMd || ''), now]
+  );
+  await pool.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
+  return getTripById(tripId);
+}
+
+async function updateItineraryPlan(tripId, { itineraryMd, itineraryDays } = {}) {
+  const now = Date.now();
+  const existing = await getTripById(tripId);
+  if (!existing) throw createHttpError(404, '出游团不存在');
+
+  const hasDays = Array.isArray(itineraryDays);
+  const normDays = hasDays ? normalizeItineraryDays(itineraryDays) : (existing.context && existing.context.itineraryDays) || [];
+  let nextMd = itineraryMd !== undefined ? String(itineraryMd || '') : (existing.context && existing.context.itineraryMd) || '';
+  if (hasDays && normDays.length > 0 && (!itineraryMd || !String(itineraryMd).trim())) {
+    nextMd = itineraryDaysToMarkdown(normDays);
+  }
+  const daysJson = normDays.length > 0 ? JSON.stringify({ days: normDays }) : '';
+
+  await pool.query(
+    `INSERT INTO trip_context (trip_id, itinerary_md, itinerary_json, conversation_summary, last_summarized_at, updated_at)
+     VALUES (?, ?, ?, '', 0, ?)
+     ON DUPLICATE KEY UPDATE
+       itinerary_md = VALUES(itinerary_md),
+       itinerary_json = VALUES(itinerary_json),
+       updated_at = VALUES(updated_at)`,
+    [tripId, nextMd, daysJson, now]
+  );
+  await pool.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
+  return getTripById(tripId);
+}
+
+async function toggleItineraryItemDone(tripId, dayId, itemId, done) {
+  const trip = await getTripById(tripId);
+  if (!trip) throw createHttpError(404, '出游团不存在');
+  const days = Array.isArray(trip.context && trip.context.itineraryDays)
+    ? JSON.parse(JSON.stringify(trip.context.itineraryDays))
+    : [];
+  let found = false;
+  for (const d of days) {
+    if (dayId && d.id !== dayId) continue;
+    for (const it of d.items || []) {
+      if (it.id === itemId) {
+        it.done = Boolean(done);
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+  if (!found) throw createHttpError(404, '未找到该行程站点');
+  return updateItineraryPlan(tripId, { itineraryDays: days, itineraryMd: itineraryDaysToMarkdown(days) });
+}
+
+async function updateAnnouncement(tripId, body = null) {
+  const now = Date.now();
+  const [tripRows] = await pool.query(`SELECT id FROM trips WHERE id = ? LIMIT 1`, [tripId]);
+  if (tripRows.length === 0) throw createHttpError(404, '出游团不存在');
+
+  const text = body && body.text ? String(body.text).trim().slice(0, 240) : '';
+  let annJson = '';
+  if (text) {
+    const rawTarget = Number(body.targetTime);
+    const targetTime = Number.isFinite(rawTarget) && rawTarget > 0 ? Math.round(rawTarget) : 0;
+    const ann = {
+      text,
+      targetTime,
+      location: String(body.location || '').trim().slice(0, 120),
+      updatedBy: String(body.updatedBy || '管理员').trim().slice(0, 32),
+      updatedAt: now
+    };
+    annJson = JSON.stringify(ann);
+  }
+
+  await pool.query(
+    `INSERT INTO trip_context (trip_id, itinerary_md, announcement_json, conversation_summary, last_summarized_at, updated_at)
+     VALUES (?, '', ?, '', 0, ?)
+     ON DUPLICATE KEY UPDATE
+       announcement_json = VALUES(announcement_json),
+       updated_at = VALUES(updated_at)`,
+    [tripId, annJson, now]
   );
   await pool.query(`UPDATE trips SET updated_at = ? WHERE id = ?`, [now, tripId]);
   return getTripById(tripId);
@@ -1166,6 +1362,10 @@ module.exports = {
   recallMessage,
   deleteAiMessage,
   updateItinerary,
+  updateItineraryPlan,
+  toggleItineraryItemDone,
+  updateAnnouncement,
+  itineraryDaysToMarkdown,
   updateConversationSummary,
   getRawAiConfig,
   getEffectiveAiConfig,

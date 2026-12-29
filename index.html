@@ -107,6 +107,10 @@
 
         <div class="chat-header-right">
           <button id="myProfileBtn" class="profile-trigger hidden" type="button" title="修改我的名字与头像" aria-label="修改我的名字与头像"></button>
+          <button id="openAnnModalBtn" class="btn btn-ghost btn-sm hidden" type="button" title="设置置顶公告或集合倒计时">
+            <span class="desktop-label">📢 公告</span>
+            <span class="mobile-label">📢</span>
+          </button>
           <button id="copyInviteBtn" class="btn btn-primary btn-sm" type="button">
             <span class="desktop-label">邀请好友</span>
             <span class="mobile-label">邀请</span>
@@ -119,6 +123,9 @@
         </div>
       </header>
 
+      <!-- 置顶公告 & 集合倒计时横幅 -->
+      <div id="announcementBar" class="announcement-bar hidden"></div>
+
       <!-- 聊天消息流 -->
       <section id="messageFeed" class="message-feed" aria-live="polite"></section>
 
@@ -126,12 +133,14 @@
       <footer class="composer-wrap">
         <!-- 快捷指令胶囊 -->
         <div class="quick-prompts">
+          <button class="quick-chip quick-chip-receipt" type="button" data-quick="receipt">🧾 拍小票记账</button>
           <button class="quick-chip" type="button" data-quick="hotel">🏨 查酒店比价</button>
           <button class="quick-chip" type="button" data-quick="plan">📍 查路线攻略</button>
           <button class="quick-chip" type="button" data-quick="expense">💰 帮我记一笔</button>
           <button class="quick-chip" type="button" data-quick="settle">🧾 汇总结算</button>
           <button class="quick-chip" type="button" data-quick="itinerary">📋 整理行程板</button>
         </div>
+        <input id="receiptImageInput" type="file" accept="image/*" class="hidden" />
 
         <!-- 表情包与 Emoji 选择面板 -->
         <div id="emojiPickerPanel" class="emoji-picker hidden">
@@ -219,8 +228,11 @@
       <!-- Tab 1: 行程攻略 -->
       <div id="tabItinerary" class="board-pane">
         <div class="pane-toolbar">
-          <span class="pane-hint">由 AI 管家根据群聊实时整理沉淀</span>
-          <button id="copyItineraryBtn" class="btn btn-ghost btn-xs" type="button">复制攻略</button>
+          <span class="pane-hint">按天路线 · 支持打卡与一键导航</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button id="addItineraryStopBtn" class="btn btn-primary btn-xs" type="button">+ 加一站</button>
+            <button id="copyItineraryBtn" class="btn btn-ghost btn-xs" type="button">复制</button>
+          </div>
         </div>
         <div id="itineraryContent" class="itinerary-md"></div>
       </div>
@@ -229,10 +241,41 @@
       <div id="tabBill" class="board-pane hidden">
         <div class="bill-hero">
           <div>
-            <span class="bill-hero-label">当前总花费</span>
+            <span class="bill-hero-label">当前总花费（统一折合人民币）</span>
             <strong id="boardTotal" class="bill-hero-val">¥0.00</strong>
           </div>
           <button id="askAiSettleBtn" class="btn btn-accent btn-sm" type="button">让 AI 总结账单</button>
+        </div>
+
+        <!-- 境外游实时汇率速算小工具 -->
+        <div class="fx-box">
+          <button id="fxToggleBtn" class="fx-toggle-bar" type="button">
+            <span>💱 境外游实时汇率速算</span>
+            <span id="fxToggleArrow" class="pane-hint">展开 ▾</span>
+          </button>
+          <div id="fxCalcBody" class="fx-calc-body hidden">
+            <div class="fx-calc-row">
+              <input id="fxAmountInput" type="number" step="any" min="0" value="1000" placeholder="金额" />
+              <select id="fxCurrencySelect">
+                <option value="JPY">JPY 日元</option>
+                <option value="HKD">HKD 港币</option>
+                <option value="THB">THB 泰铢</option>
+                <option value="KRW">KRW 韩元</option>
+                <option value="USD">USD 美元</option>
+                <option value="EUR">EUR 欧元</option>
+                <option value="SGD">SGD 新币</option>
+                <option value="MYR">MYR 马币</option>
+                <option value="TWD">TWD 台币</option>
+                <option value="MOP">MOP 澳门元</option>
+                <option value="GBP">GBP 英镑</option>
+                <option value="AUD">AUD 澳元</option>
+              </select>
+            </div>
+            <div class="fx-result-row">
+              <span id="fxResultText" class="fx-result-val">≈ ¥48.00</span>
+              <span id="fxRateMeta" class="pane-hint">参考汇率</span>
+            </div>
+          </div>
         </div>
 
         <div class="board-block">
@@ -433,6 +476,86 @@
       <div class="modal-foot">
         <button id="profileCancel" class="btn btn-ghost" type="button">取消</button>
         <button class="btn btn-primary" type="submit">保存修改</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 管理员置顶公告 / 集合倒计时弹窗 -->
+  <dialog id="announcementModal" class="modal">
+    <form id="announcementForm" method="dialog" class="modal-body">
+      <div class="modal-head">
+        <h3>📢 置顶公告 &amp; 集合倒计时</h3>
+        <button id="annModalClose" class="icon-btn" type="button">×</button>
+      </div>
+      <div class="field">
+        <label for="annTextInput">公告 / 集合提醒内容</label>
+        <textarea id="annTextInput" rows="3" maxlength="240" placeholder="例如：明早 08:30 酒店大堂集合出发，记得带身份证和充电宝！" required></textarea>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="annTimeInput">集合时间（可选，自动开启倒计时）</label>
+          <input id="annTimeInput" type="datetime-local" />
+        </div>
+        <div class="field">
+          <label for="annLocationInput">集合地点（可选，自动带导航）</label>
+          <input id="annLocationInput" type="text" maxlength="100" placeholder="如：西湖亚朵酒店一楼大堂" />
+        </div>
+      </div>
+      <div class="modal-foot between">
+        <button id="annClearBtn" class="btn btn-ghost danger-text" type="button">清除公告</button>
+        <div class="foot-right">
+          <button id="annModalCancel" class="btn btn-ghost" type="button">取消</button>
+          <button class="btn btn-primary" type="submit">保存并置顶</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 新增 / 编辑行程站点弹窗 -->
+  <dialog id="itineraryStopModal" class="modal">
+    <form id="itineraryStopForm" method="dialog" class="modal-body">
+      <div class="modal-head">
+        <h3 id="itStopModalTitle">添加行程站点</h3>
+        <button id="itStopClose" class="icon-btn" type="button">×</button>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="itStopDayNum">第几天</label>
+          <input id="itStopDayNum" type="number" min="1" max="30" value="1" required />
+        </div>
+        <div class="field">
+          <label for="itStopTime">时间（可选）</label>
+          <input id="itStopTime" type="text" maxlength="24" placeholder="如 09:30 或 下午" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="itStopDayTitle">当天主题（新建该天时生效）</label>
+        <input id="itStopDayTitle" type="text" maxlength="60" placeholder="如：西湖经典环线 · 湖滨夜景" />
+      </div>
+      <div class="field">
+        <label for="itStopTitle">站点 / 活动名称</label>
+        <input id="itStopTitle" type="text" maxlength="80" placeholder="如：西湖断桥残雪、外婆家午餐" required />
+      </div>
+      <div class="field">
+        <label for="itStopLocation">导航地名 / 详细地址（用于高德/百度一键导航）</label>
+        <input id="itStopLocation" type="text" maxlength="120" placeholder="如：杭州西湖断桥残雪（留空则按站点名称导航）" />
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="itStopCost">预计花费（可选）</label>
+          <input id="itStopCost" type="text" maxlength="40" placeholder="如：免费、¥80/人" />
+        </div>
+        <div class="field">
+          <label for="itStopNote">备注 / 贴士（可选）</label>
+          <input id="itStopNote" type="text" maxlength="180" placeholder="如：提前预约、早点去少排队" />
+        </div>
+      </div>
+      <div class="modal-foot between">
+        <button id="itStopDeleteBtn" class="btn btn-ghost danger-text hidden" type="button">删除此站</button>
+        <div class="foot-right">
+          <button id="itStopCancel" class="btn btn-ghost" type="button">取消</button>
+          <button class="btn btn-primary" type="submit">保存站点</button>
+        </div>
       </div>
     </form>
   </dialog>

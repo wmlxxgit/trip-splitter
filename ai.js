@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const db = require('./db');
 const sse = require('./sse');
+const fx = require('./fx');
 const { computeSettlement, formatYuan } = require('./settlement');
 
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
@@ -630,15 +631,26 @@ function buildTools(cfg) {
       function: {
         name: 'add_expense',
         description:
-          '当群成员提到自己付了钱、买单或要求记一笔出行花费时调用。会自动写入数据库并展示记账卡片。',
+          '当群成员提到自己付了钱、买单、发小票/付款截图要求记账时调用。支持人民币及外币（日元/港币/泰铢/美元/欧元/韩元等），系统会自动按实时汇率折算人民币写入数据库并展示记账卡片。',
         parameters: {
           type: 'object',
           properties: {
-            title: { type: 'string', description: '消费项目名称，如：西湖民宿、晚餐火锅、打车' },
-            amount_yuan: { type: 'number', description: '总金额（人民币元，例如 128.5）' },
+            title: { type: 'string', description: '消费项目或商户名称，如：西湖民宿、一兰拉面、打车' },
+            amount_yuan: {
+              type: 'number',
+              description: '消费金额数字（当 currency 为外币时可填外币原价，或直接填在 amount 字段；人民币时为人民币元，如 128.5）'
+            },
+            amount: {
+              type: 'number',
+              description: '原币种消费金额数字（如 12800 日元就填 12800；未填则取 amount_yuan）'
+            },
+            currency: {
+              type: 'string',
+              description: '消费币种代码，默认 CNY；境外/港澳台消费请填对应币种如 JPY、HKD、MOP、TWD、KRW、THB、SGD、MYR、USD、EUR、GBP、AUD、CAD'
+            },
             payer_name: {
               type: 'string',
-              description: '付款人姓名（须匹配群成员名；若成员说“我付了”，请填当前发言人姓名）'
+              description: '付款人姓名（须匹配群成员名；若成员说“我付了”或发小票让记账，请填当前发言人姓名）'
             },
             participant_names: {
               type: 'array',
@@ -652,9 +664,24 @@ function buildTools(cfg) {
             },
             date: { type: 'string', description: '消费日期 YYYY-MM-DD，未说明则留空使用今天' },
             link: { type: 'string', description: '相关的美团/携程/小红书等分享链接或整段分享文案（如有）' },
-            note: { type: 'string', description: '备注说明（可选）' }
+            note: { type: 'string', description: '备注说明（可选，如小票明细摘要）' }
           },
-          required: ['title', 'amount_yuan', 'payer_name']
+          required: ['title', 'payer_name']
+        }
+      }
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'convert_currency',
+        description: '查询最新实时汇率，将指定外币金额（如日元 JPY、港币 HKD、泰铢 THB、韩元 KRW、美元 USD、欧元 EUR 等）换算为人民币 CNY。',
+        parameters: {
+          type: 'object',
+          properties: {
+            amount: { type: 'number', description: '要换算的外币金额数字，如 15000' },
+            currency: { type: 'string', description: '外币代码或中文名，如 JPY、日元、HKD、港币、THB、泰铢、USD、EUR' }
+          },
+          required: ['amount', 'currency']
         }
       }
     },
@@ -689,16 +716,43 @@ function buildTools(cfg) {
       function: {
         name: 'update_itinerary',
         description:
-          '将当前出游团商定好的目的地攻略、每日路线安排、推荐酒店/餐厅链接、注意事项整理为 Markdown，保存到右侧「行程攻略板」供所有人随时查看。',
+          '将当前出游团商定好的每日路线安排、景点/餐厅/酒店保存到右侧「行程攻略板」。强烈建议传入按天结构化参数 days（系统会自动生成按天时间轴卡片、打卡进度和高德/百度一键导航按钮）。覆盖更新时请保留之前确认的有效日程并合并新内容。',
         parameters: {
           type: 'object',
           properties: {
+            days: {
+              type: 'array',
+              description: '按天结构化行程列表（优先使用此参数）',
+              items: {
+                type: 'object',
+                properties: {
+                  day: { type: 'number', description: '第几天（从 1 开始）' },
+                  title: { type: 'string', description: '当天主题，如：抵达杭州 · 西湖漫步' },
+                  date: { type: 'string', description: '日期 YYYY-MM-DD（可选）' },
+                  items: {
+                    type: 'array',
+                    description: '当天按时间顺序的站点列表',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        time: { type: 'string', description: '时间段或时间点，如 09:30 或 下午' },
+                        title: { type: 'string', description: '站点或活动名称，如：西湖断桥残雪' },
+                        location: { type: 'string', description: '用于地图一键导航的具体地名/地址，如：杭州西湖断桥残雪' },
+                        cost: { type: 'string', description: '预计费用（可选），如：免费、约¥80/人' },
+                        note: { type: 'string', description: '实用贴士或预约提醒（可选）' }
+                      },
+                      required: ['title']
+                    }
+                  }
+                },
+                required: ['day', 'title', 'items']
+              }
+            },
             itinerary_markdown: {
               type: 'string',
-              description: '完整、条理清晰的 Markdown 格式行程攻略（覆盖更新现有行程板，因此请保留之前确认的有效内容并合并新内容）'
+              description: '补充的 Markdown 格式总览或注意事项（可选；若未传 days 则必填）'
             }
-          },
-          required: ['itinerary_markdown']
+          }
         }
       }
     }
@@ -808,13 +862,22 @@ function buildSystemContext(trip, cfg, triggerSenderName) {
             const parts = (e.participantIds || [])
               .map((id) => memberById.get(id)?.name)
               .filter(Boolean);
-            return `${i + 1}. [id:${e.id}] ${e.title}｜${formatYuan(e.amountCents)}｜付款:${payer ? payer.name : '未知'}｜分摊:${parts.join('、') || '全员'}｜分类:${e.category}｜日期:${e.date || '-'}${e.link ? '｜含分享链接' : ''}`;
+            const fxTag =
+              e.currency && e.currency !== 'CNY'
+                ? `（原价 ${fx.formatForeignAmount(e.originalAmountCents, e.currency)}，汇率 ${e.fxRate}）`
+                : '';
+            return `${i + 1}. [id:${e.id}] ${e.title}｜${formatYuan(e.amountCents)}${fxTag}｜付款:${payer ? payer.name : '未知'}｜分摊:${parts.join('、') || '全员'}｜分类:${e.category}｜日期:${e.date || '-'}${e.link ? '｜含分享链接' : ''}`;
           })
           .join('\n');
 
   const itinerarySection = trip.context && trip.context.itineraryMd
     ? trip.context.itineraryMd
     : '（尚未整理行程攻略，讨论确定后请调用 update_itinerary 保存）';
+
+  const ann = trip.context && trip.context.announcement;
+  const annLine = ann && ann.text
+    ? `\n- 当前置顶公告：${ann.text}${ann.location ? `（集合地：${ann.location}）` : ''}${ann.targetTime ? `（集合时间：${new Date(ann.targetTime).toLocaleString('zh-CN', { hour12: false })}）` : ''}`
+    : '';
 
   const summarySection = trip.context && trip.context.conversationSummary
     ? `\n\n【早期群聊记忆摘要】\n${trip.context.conversationSummary}`
@@ -828,7 +891,7 @@ function buildSystemContext(trip, cfg, triggerSenderName) {
 - 当前日期：${todayStr()}
 - 当前发言人：${triggerSenderName || '未知成员'}
 - 全部成员（${trip.members.length}人）：${memberNames}
-- 当前总花费：${formatYuan(settlement.totalCents)}（共 ${trip.expenses.length} 笔）
+- 当前总花费：${formatYuan(settlement.totalCents)}（共 ${trip.expenses.length} 笔）${annLine}
 
 【当前行程攻略板】
 ${itinerarySection}
@@ -852,10 +915,13 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
 
   if (toolName === 'add_expense') {
     const title = String(args.title || '').trim();
-    const amountCents = Math.round(Number(args.amount_yuan) * 100);
-    if (!title || !Number.isFinite(amountCents) || amountCents <= 0) {
+    const rawAmount = args.amount !== undefined && args.amount !== null ? Number(args.amount) : Number(args.amount_yuan);
+    if (!title || !Number.isFinite(rawAmount) || rawAmount <= 0) {
       return { ok: false, error: '消费项目或金额无效' };
     }
+
+    const fxInfo = await fx.convertToCny(rawAmount, args.currency || 'CNY');
+    const amountCents = fxInfo.amountCents;
 
     const wantedPayer = String(args.payer_name || triggerSenderName || '').trim();
     let payer = trip.members.find((m) => m.name === wantedPayer);
@@ -888,6 +954,9 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
     const { expense, trip: updatedTrip } = await db.createExpense(tripId, {
       title,
       amountCents,
+      currency: fxInfo.currency,
+      originalAmountCents: fxInfo.originalAmountCents,
+      fxRate: fxInfo.fxRate,
       payerId: payer.id,
       participantIds,
       category: args.category || '其他',
@@ -903,7 +972,8 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
       expense,
       payerName: payer.name,
       participantNames,
-      perPersonCents: Math.round(expense.amountCents / Math.max(participantIds.length, 1))
+      perPersonCents: Math.round(expense.amountCents / Math.max(participantIds.length, 1)),
+      fxSource: fxInfo.source
     });
 
     sse.broadcast(tripId, 'context_update', {
@@ -915,10 +985,31 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
       ok: true,
       expenseId: expense.id,
       title: expense.title,
+      currency: fxInfo.currency,
+      originalFormatted: fxInfo.currency !== 'CNY' ? fx.formatForeignAmount(fxInfo.originalAmountCents, fxInfo.currency) : undefined,
+      fxRate: fxInfo.currency !== 'CNY' ? fxInfo.fxRate : undefined,
+      fxSource: fxInfo.currency !== 'CNY' ? fxInfo.source : undefined,
       amountYuan: (expense.amountCents / 100).toFixed(2),
       payer: payer.name,
       participants: participantNames,
       perPersonYuan: (Math.round(expense.amountCents / Math.max(participantIds.length, 1)) / 100).toFixed(2)
+    };
+  }
+
+  if (toolName === 'convert_currency') {
+    const rawAmount = Number(args.amount);
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+      return { ok: false, error: '请提供大于 0 的换算金额' };
+    }
+    const res = await fx.convertToCny(rawAmount, args.currency || 'USD');
+    return {
+      ok: true,
+      currency: res.currency,
+      currencyName: res.name,
+      originalFormatted: fx.formatForeignAmount(res.originalAmountCents, res.currency),
+      fxRate: res.fxRate,
+      amountYuan: res.amountYuan.toFixed(2),
+      source: res.source === 'live' ? '实时汇率' : '参考兜底汇率'
     };
   }
 
@@ -983,18 +1074,34 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
   }
 
   if (toolName === 'update_itinerary') {
+    const days = Array.isArray(args.days) && args.days.length > 0 ? args.days : undefined;
     const md = String(args.itinerary_markdown || '').trim();
-    if (!md) return { ok: false, error: '攻略内容不能为空' };
-    const updatedTrip = await db.updateItinerary(tripId, md);
+    if (!days && !md) return { ok: false, error: '请提供按天行程 days 或攻略内容' };
+    const updatedTrip = await db.updateItineraryPlan(tripId, {
+      itineraryDays: days,
+      itineraryMd: md || undefined
+    });
+    const savedDays = (updatedTrip.context && updatedTrip.context.itineraryDays) || [];
+    const stopCount = savedDays.reduce((acc, d) => acc + (d.items ? d.items.length : 0), 0);
     cards.push({
       type: 'itinerary',
+      dayCount: savedDays.length,
+      stopCount,
       updatedAt: Date.now()
     });
     sse.broadcast(tripId, 'context_update', {
       trip: updatedTrip,
       settlement: computeSettlement(updatedTrip)
     });
-    return { ok: true, message: '已同步更新右侧「行程攻略板」' };
+    return {
+      ok: true,
+      dayCount: savedDays.length,
+      stopCount,
+      message:
+        savedDays.length > 0
+          ? `已生成 ${savedDays.length} 天共 ${stopCount} 站的结构化行程卡片（含一键导航）`
+          : '已同步更新右侧「行程攻略板」'
+    };
   }
 
   if (toolName === 'web_search') {
@@ -1405,6 +1512,7 @@ async function handleAiReply(tripId, triggerMessage) {
 
     const TOOL_STATUS_LABELS = {
       add_expense: '正在帮你记账并写入数据库...',
+      convert_currency: '正在查询实时汇率换算...',
       delete_expense: '正在撤回指定账单...',
       get_settlement_summary: '正在精确核算每人均摊与转账方案...',
       update_itinerary: '正在更新右侧行程攻略板...',
