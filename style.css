@@ -981,6 +981,165 @@ textarea:focus {
   cursor: pointer;
 }
 
+/* 聊天气泡内图片 */
+.msg-bubble.media-only {
+  padding: 6px;
+}
+
+.msg-images {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.msg-bubble.media-only .msg-images {
+  margin-top: 0;
+}
+
+.msg-images.count-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.msg-images.count-multi {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 280px;
+}
+
+.msg-img-thumb {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  cursor: zoom-in;
+  object-fit: cover;
+  background: #e2e8f0;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.msg-images.count-1 .msg-img-thumb {
+  max-width: 260px;
+  max-height: 280px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.msg-images.count-multi .msg-img-thumb {
+  aspect-ratio: 1 / 1;
+}
+
+/* 待发送图片预览条 */
+.pending-images {
+  display: flex;
+  gap: 8px;
+  padding: 0 2px 8px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pending-img-item {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  flex-shrink: 0;
+}
+
+.pending-img-item.uploading {
+  opacity: 0.6;
+}
+
+.pending-img-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pending-img-rm {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(15, 23, 42, 0.72);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.img-pick-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 17px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.img-pick-btn:hover {
+  background: var(--primary-soft);
+  border-color: #bfdbfe;
+}
+
+/* 全屏大图灯箱 */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(56px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));
+}
+
+.lightbox-bar {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top));
+  right: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lightbox-btn {
+  height: 36px;
+  min-width: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 23, 42, 0.65);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.lightbox-img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 10px;
+  object-fit: contain;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+}
+
 /* 聊天内嵌 AI 动作卡片（记账 / 结算 / 行程更新） */
 .action-cards {
   display: flex;
@@ -1912,6 +2071,17 @@ textarea:focus {
     height: 38px;
     padding: 0 9px;
     font-size: 12.5px;
+  }
+
+  .img-pick-btn {
+    width: 36px;
+    height: 38px;
+    font-size: 16px;
+  }
+
+  .msg-images.count-1 .msg-img-thumb {
+    max-width: min(220px, 68vw);
+    max-height: 240px;
   }
 
   .composer-box textarea {

@@ -133,6 +133,9 @@
           <button class="quick-chip" type="button" data-quick="itinerary">📋 整理行程板</button>
         </div>
 
+        <!-- 待发送图片预览条 -->
+        <div id="pendingImagesBar" class="pending-images hidden"></div>
+
         <form id="chatForm" class="composer-box">
           <button
             id="askAiToggle"
@@ -143,6 +146,11 @@
             <span class="spark">✦</span>
             <span>问AI</span>
           </button>
+
+          <label class="img-pick-btn" title="发送图片 / 手机拍照（最多 4 张，电脑支持 Ctrl+V 粘贴截图）" aria-label="发送图片">
+            <span>📷</span>
+            <input id="chatImageInput" type="file" accept="image/*" multiple class="hidden" />
+          </label>
 
           <textarea
             id="chatInput"
@@ -396,6 +404,15 @@
       </div>
     </form>
   </dialog>
+
+  <!-- 全屏看图灯箱 -->
+  <div id="imageLightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="查看大图">
+    <div class="lightbox-bar">
+      <a id="lightboxOriginLink" class="lightbox-btn" href="#" target="_blank" rel="noopener noreferrer">查看原图 ↗</a>
+      <button id="lightboxCloseBtn" class="lightbox-btn" type="button" aria-label="关闭">×</button>
+    </div>
+    <img id="lightboxImg" class="lightbox-img" src="" alt="聊天图片" />
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

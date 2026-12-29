@@ -58,6 +58,42 @@
     });
   }
 
+  function compressChatImageFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type.startsWith('image/')) {
+        return reject(new Error('仅支持图片文件'));
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.onload = () => {
+        // GIF 动图小于 3.5MB 时保留原样不压缩
+        if (file.type === 'image/gif' && file.size <= 3.5 * 1024 * 1024) {
+          return resolve(reader.result);
+        }
+        const img = new Image();
+        img.onerror = () => reject(new Error('图片格式无法解析'));
+        img.onload = () => {
+          const maxSide = 1280;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxSide || h > maxSide) {
+            const ratio = Math.min(maxSide / w, maxSide / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   const formatYuan = (cents) => {
     const sign = cents < 0 ? '-' : '';
     return `${sign}¥${(Math.abs(cents || 0) / 100).toFixed(2)}`;
@@ -265,6 +301,7 @@
   let streamingMap = new Map(); // tempId -> { el, contentEl, statusEl, text }
   let manuallyExpandedAiIds = new Set(); // 用户手动点开过的 AI 对话，不再自动折叠
   let manuallyCollapsedAiIds = new Set(); // 用户手动收起过的 AI 对话
+  let pendingImages = []; // [{ id, previewUrl, serverUrl, uploading }]
 
   // 受邀加入临时状态
   let gateTargetTrip = null;
@@ -325,8 +362,10 @@
     headerAdminBtn: document.getElementById('headerAdminBtn'),
 
     messageFeed: document.getElementById('messageFeed'),
+    pendingImagesBar: document.getElementById('pendingImagesBar'),
     chatForm: document.getElementById('chatForm'),
     askAiToggle: document.getElementById('askAiToggle'),
+    chatImageInput: document.getElementById('chatImageInput'),
     chatInput: document.getElementById('chatInput'),
     sendBtn: document.getElementById('sendBtn'),
 
@@ -394,6 +433,11 @@
     profileNameInput: document.getElementById('profileNameInput'),
     profileEmojiBar: document.getElementById('profileEmojiBar'),
     profileColorBar: document.getElementById('profileColorBar'),
+
+    imageLightbox: document.getElementById('imageLightbox'),
+    lightboxImg: document.getElementById('lightboxImg'),
+    lightboxOriginLink: document.getElementById('lightboxOriginLink'),
+    lightboxCloseBtn: document.getElementById('lightboxCloseBtn'),
 
     toast: document.getElementById('toast')
   };
@@ -576,6 +620,8 @@
       currentMessages = data.messages || [];
       manuallyExpandedAiIds.clear();
       manuallyCollapsedAiIds.clear();
+      pendingImages = [];
+      renderPendingImages();
       botName = data.botName || 'AI出游管家';
       aiReady = Boolean(data.aiReady);
 
@@ -848,9 +894,25 @@
           </div>`
         : '';
 
+    const msgImages =
+      !isAi && msg.meta && Array.isArray(msg.meta.images) ? msg.meta.images.filter(Boolean) : [];
+    const imagesHtml =
+      msgImages.length > 0
+        ? `<div class="msg-images ${msgImages.length === 1 ? 'count-1' : 'count-multi'}">
+            ${msgImages
+              .map(
+                (src) =>
+                  `<img class="msg-img-thumb" src="${escapeHtml(src)}" data-lightbox-src="${escapeHtml(src)}" alt="聊天图片" loading="lazy" />`
+              )
+              .join('')}
+          </div>`
+        : '';
+
+    const hasText = Boolean(String(msg.content || '').trim());
+    const mediaOnlyClass = !isAi && !hasText && msgImages.length > 0 ? ' media-only' : '';
     const bubbleContentHtml = isAi
       ? `<div class="md-content">${renderMarkdown(msg.content)}</div>`
-      : `<div class="md-content">${renderMarkdown(msg.content)}</div>${linkPillsHtml}`;
+      : `${hasText ? `<div class="md-content">${renderMarkdown(msg.content)}</div>` : ''}${imagesHtml}${linkPillsHtml}`;
 
     // 自己 10 秒内发出的消息显示撤回倒计时按钮
     let recallBtnHtml = '';
@@ -861,7 +923,7 @@
 
     // AI 消息折叠控制区
     let aiMetaCtrlHtml = '';
-    let contentWrapHtml = `<div class="msg-bubble">${bubbleContentHtml}</div>${renderActionCardsHtml(msg.meta)}`;
+    let contentWrapHtml = `<div class="msg-bubble${mediaOnlyClass}">${bubbleContentHtml}</div>${renderActionCardsHtml(msg.meta)}`;
 
     if (isAi) {
       const isLatestAi = msg.id === getLatestAiMessageId();
@@ -1394,11 +1456,88 @@
     }
   }
 
+  // ---------- 待发送图片预览与上传 ----------
+  function renderPendingImages() {
+    if (pendingImages.length === 0) {
+      el.pendingImagesBar.classList.add('hidden');
+      el.pendingImagesBar.innerHTML = '';
+      return;
+    }
+    el.pendingImagesBar.classList.remove('hidden');
+    el.pendingImagesBar.innerHTML = pendingImages
+      .map(
+        (item) => `
+        <div class="pending-img-item ${item.uploading ? 'uploading' : ''}">
+          <img src="${escapeHtml(item.previewUrl)}" alt="待发送图片" />
+          <button class="pending-img-rm" type="button" data-rm-pending-img="${escapeHtml(item.id)}" aria-label="移除">×</button>
+        </div>`
+      )
+      .join('');
+  }
+
+  async function handleSelectedImages(fileList) {
+    if (!currentTrip) return;
+    const files = Array.from(fileList || []).filter((f) => f && f.type.startsWith('image/'));
+    if (files.length === 0) return;
+
+    const remainSlots = 4 - pendingImages.length;
+    if (remainSlots <= 0) {
+      showToast('单条消息最多发送 4 张图片');
+      return;
+    }
+    const toProcess = files.slice(0, remainSlots);
+    if (files.length > remainSlots) {
+      showToast(`最多保留 4 张图片，已选择前 ${remainSlots} 张`);
+    }
+
+    for (const file of toProcess) {
+      const localId = 'pimg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+      try {
+        const dataUrl = await compressChatImageFile(file);
+        const item = { id: localId, previewUrl: dataUrl, serverUrl: '', uploading: true };
+        pendingImages.push(item);
+        renderPendingImages();
+
+        const res = await api(`/api/trips/${encodeURIComponent(currentTrip.id)}/images`, {
+          method: 'POST',
+          body: JSON.stringify({ dataUrl })
+        });
+        item.serverUrl = res.url;
+        item.uploading = false;
+        renderPendingImages();
+      } catch (err) {
+        pendingImages = pendingImages.filter((p) => p.id !== localId);
+        renderPendingImages();
+        showToast(err.message || '图片上传失败');
+      }
+    }
+  }
+
+  function openLightbox(src) {
+    if (!src) return;
+    el.lightboxImg.src = src;
+    el.lightboxOriginLink.href = src;
+    el.imageLightbox.classList.remove('hidden');
+  }
+
+  function closeLightbox() {
+    el.imageLightbox.classList.add('hidden');
+    el.lightboxImg.src = '';
+  }
+
   // ---------- 发送群聊消息 ----------
   async function sendChatMessage(overrideText = null, forceAi = null) {
     if (!currentTrip) return;
     const text = (overrideText !== null ? overrideText : el.chatInput.value).trim();
-    if (!text) return;
+    const usePendingImgs = overrideText === null;
+    if (usePendingImgs && pendingImages.some((p) => p.uploading)) {
+      showToast('图片正在上传，请稍候一秒再发送');
+      return;
+    }
+    const images = usePendingImgs
+      ? pendingImages.map((p) => p.serverUrl).filter(Boolean)
+      : [];
+    if (!text && images.length === 0) return;
 
     const myMemberId = getMyMemberId();
     if (!myMemberId) {
@@ -1410,6 +1549,8 @@
     if (overrideText === null) {
       el.chatInput.value = '';
       el.chatInput.style.height = 'auto';
+      pendingImages = [];
+      renderPendingImages();
     }
 
     try {
@@ -1418,6 +1559,7 @@
         body: JSON.stringify({
           memberId: myMemberId,
           content: text,
+          images,
           askAi
         })
       });
@@ -1882,6 +2024,12 @@
 
   // 聊天流 & 右侧看板的卡片交互委托（撤回消息 / 展开收起 AI / 撤回账单 / 复制 / 跳转 Tab）
   async function handleCardClick(e) {
+    const lightboxTrigger = e.target.closest('[data-lightbox-src]');
+    if (lightboxTrigger) {
+      openLightbox(lightboxTrigger.dataset.lightboxSrc);
+      return;
+    }
+
     const recallBtn = e.target.closest('[data-recall-msg]');
     if (recallBtn && currentTrip) {
       const msgId = recallBtn.dataset.recallMsg;
@@ -1997,10 +2145,51 @@
     }
   });
 
-  // 底部输入与唤起 AI
+  // 底部输入、选图/贴图与唤起 AI
   el.askAiToggle.addEventListener('click', () => {
     setAskAiMode(!askAiMode);
     el.chatInput.focus();
+  });
+
+  el.chatImageInput.addEventListener('change', (e) => {
+    if (e.target.files && e.target.files.length > 0) {
+      handleSelectedImages(e.target.files);
+      el.chatImageInput.value = '';
+    }
+  });
+
+  el.pendingImagesBar.addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-rm-pending-img]');
+    if (!rm) return;
+    pendingImages = pendingImages.filter((p) => p.id !== rm.dataset.rmPendingImg);
+    renderPendingImages();
+  });
+
+  // 支持电脑端直接 Ctrl+V 粘贴截图到群聊输入框
+  el.chatInput.addEventListener('paste', (e) => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    const imgFiles = [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) imgFiles.push(f);
+      }
+    }
+    if (imgFiles.length > 0) {
+      handleSelectedImages(imgFiles);
+    }
+  });
+
+  // 全屏灯箱关闭事件
+  el.lightboxCloseBtn.addEventListener('click', closeLightbox);
+  el.imageLightbox.addEventListener('click', (e) => {
+    if (e.target === el.imageLightbox) closeLightbox();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !el.imageLightbox.classList.contains('hidden')) {
+      closeLightbox();
+    }
   });
 
   document.querySelectorAll('.quick-chip').forEach((btn) => {

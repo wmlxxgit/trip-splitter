@@ -10,6 +10,7 @@ const { computeSettlement } = require('./settlement');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
+const UPLOADS_DIR = path.join(ROOT, 'uploads');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -18,8 +19,47 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
   '.ico': 'image/x-icon'
 };
+
+const UPLOAD_URL_REGEX = /^\/uploads\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|gif))$/i;
+
+function safeDirSegment(str) {
+  return String(str || '').replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function saveUploadedImage(tripId, dataUrl) {
+  const m = String(dataUrl || '').trim().match(/^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!m) {
+    const err = new Error('仅支持 JPG / PNG / WebP / GIF 格式图片');
+    err.status = 400;
+    throw err;
+  }
+  const rawExt = m[1].toLowerCase();
+  const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length === 0 || buf.length > 4 * 1024 * 1024) {
+    const err = new Error('单张图片不能超过 4MB');
+    err.status = 400;
+    throw err;
+  }
+
+  const tripSeg = safeDirSegment(tripId);
+  if (!tripSeg) {
+    const err = new Error('出游团标识无效');
+    err.status = 400;
+    throw err;
+  }
+  const dir = path.join(UPLOADS_DIR, tripSeg);
+  fs.mkdirSync(dir, { recursive: true });
+  const filename = `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  fs.writeFileSync(path.join(dir, filename), buf);
+  return `/uploads/${tripSeg}/${filename}`;
+}
 
 const FORBIDDEN_STATIC = new Set([
   '.env',
@@ -51,7 +91,7 @@ function readJsonBody(req) {
     let total = 0;
     req.on('data', (chunk) => {
       total += chunk.length;
-      if (total > 5 * 1024 * 1024) {
+      if (total > 10 * 1024 * 1024) {
         const err = new Error('请求体过大');
         err.status = 413;
         reject(err);
@@ -258,6 +298,10 @@ async function handleApi(req, res, urlObj) {
     if (method === 'DELETE') {
       auth.requireAdmin(req);
       await db.deleteTrip(tripId);
+      const tripSeg = safeDirSegment(tripId);
+      if (tripSeg) {
+        fs.promises.rm(path.join(UPLOADS_DIR, tripSeg), { recursive: true, force: true }).catch(() => {});
+      }
       return sendJson(res, 200, { ok: true });
     }
   }
@@ -303,7 +347,18 @@ async function handleApi(req, res, urlObj) {
     return;
   }
 
-  // ---------- 发送群聊消息（按需自动唤起 AI 管家） ----------
+  // ---------- 上传群聊图片（落盘 uploads/<tripId>/，轻量 URL 存消息 meta） ----------
+  const uploadImgMatch = pathname.match(/^\/api\/trips\/([^/]+)\/images$/);
+  if (uploadImgMatch && method === 'POST') {
+    const tripId = decodeURIComponent(uploadImgMatch[1]);
+    const trip = await db.getTripById(tripId);
+    if (!trip) return sendJson(res, 404, { ok: false, error: '出游团不存在' });
+    const body = await readJsonBody(req);
+    const url = saveUploadedImage(tripId, body.dataUrl);
+    return sendJson(res, 201, { ok: true, url });
+  }
+
+  // ---------- 发送群聊消息（支持图文/纯图，按需自动唤起 AI 管家） ----------
   const msgMatch = pathname.match(/^\/api\/trips\/([^/]+)\/messages$/);
   if (msgMatch && method === 'POST') {
     const tripId = decodeURIComponent(msgMatch[1]);
@@ -312,7 +367,18 @@ async function handleApi(req, res, urlObj) {
 
     const body = await readJsonBody(req);
     const content = String(body.content || '').trim();
-    if (!content) return sendJson(res, 400, { ok: false, error: '消息不能为空' });
+    const tripSeg = safeDirSegment(tripId);
+    const rawImages = Array.isArray(body.images) ? body.images.slice(0, 4) : [];
+    const images = rawImages
+      .map((u) => String(u || '').trim())
+      .filter((u) => {
+        const m = u.match(UPLOAD_URL_REGEX);
+        return Boolean(m && m[1] === tripSeg);
+      });
+
+    if (!content && images.length === 0) {
+      return sendJson(res, 400, { ok: false, error: '请输入消息内容或选择图片' });
+    }
 
     let member = trip.members.find((m) => m.id === body.memberId);
     if (!member && auth.isAdminRequest(req)) {
@@ -322,6 +388,10 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 403, { ok: false, error: '请先填写你的名字加入该出游团' });
     }
 
+    const metaObj = {};
+    if (body.askAi) metaObj.askAi = true;
+    if (images.length > 0) metaObj.images = images;
+
     const saved = await db.addMessage(tripId, {
       senderType: 'member',
       memberId: member.id,
@@ -329,7 +399,7 @@ async function handleApi(req, res, urlObj) {
       senderColor: member.color,
       senderAvatar: member.avatar || '',
       content,
-      meta: body.askAi ? { askAi: true } : null
+      meta: Object.keys(metaObj).length > 0 ? metaObj : null
     });
 
     sse.broadcast(tripId, 'message', saved);
@@ -400,6 +470,31 @@ const server = http.createServer(async (req, res) => {
       return await handleApi(req, res, urlObj);
     }
 
+    // 安全提供已上传的群聊图片
+    const upMatch = urlObj.pathname.match(UPLOAD_URL_REGEX);
+    if (upMatch && req.method === 'GET') {
+      const imgPath = path.resolve(UPLOADS_DIR, upMatch[1], upMatch[2]);
+      if (!imgPath.startsWith(UPLOADS_DIR)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      fs.readFile(imgPath, (err, content) => {
+        if (err) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
+        const ext = path.extname(imgPath).toLowerCase();
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Cache-Control': 'public, max-age=31536000, immutable'
+        });
+        res.end(content);
+      });
+      return;
+    }
+
     const relPath = urlObj.pathname === '/' ? 'index.html' : urlObj.pathname.replace(/^\/+/, '');
     if (FORBIDDEN_STATIC.has(relPath) || relPath.startsWith('node_modules') || relPath.startsWith('.git')) {
       res.writeHead(403);
@@ -445,6 +540,7 @@ function getLanAddresses() {
 }
 
 async function start() {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   try {
     const cfg = await db.initDatabase();
     console.log(`MySQL 已连接并完成表结构初始化：${cfg.host}:${cfg.port}/${cfg.database}`);

@@ -5,6 +5,7 @@
 
 # 依赖与本地运行数据
 node_modules/
+uploads/
 data.json
 data.json.tmp
 

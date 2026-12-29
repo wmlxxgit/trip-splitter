@@ -1,6 +1,49 @@
+const fs = require('fs');
+const path = require('path');
 const db = require('./db');
 const sse = require('./sse');
 const { computeSettlement, formatYuan } = require('./settlement');
+
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const UPLOAD_URL_REGEX = /^\/uploads\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp|gif))$/i;
+
+function loadUploadAsDataUrl(urlPath) {
+  const m = String(urlPath || '').trim().match(UPLOAD_URL_REGEX);
+  if (!m) return '';
+  const full = path.resolve(UPLOADS_DIR, m[1], m[2]);
+  if (!full.startsWith(UPLOADS_DIR) || !fs.existsSync(full)) return '';
+  try {
+    const buf = fs.readFileSync(full);
+    const ext = m[3].toLowerCase();
+    const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`;
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch (_) {
+    return '';
+  }
+}
+
+function isKnownTextOnlyModel(model) {
+  const m = String(model || '').toLowerCase();
+  return /^deepseek-(chat|reasoner|coder)/.test(m);
+}
+
+function flattenMultimodalMessages(messages, modelName) {
+  return messages.map((msg) => {
+    if (!Array.isArray(msg.content)) return msg;
+    const textParts = [];
+    let imgCount = 0;
+    for (const part of msg.content) {
+      if (part.type === 'text' && part.text) textParts.push(part.text);
+      else if (part.type === 'image_url') imgCount++;
+    }
+    const baseText = textParts.join('\n').trim();
+    const note =
+      imgCount > 0
+        ? `\n[附带了 ${imgCount} 张图片；系统提示：当前模型 ${modelName} 不支持直接看图，请友好告知成员补充关键文字信息，或由管理员切换支持视觉的模型如 qwen-vl-plus / gpt-4o / glm-4v-flash]`
+        : '';
+    return { ...msg, content: (baseText + note).trim() };
+  });
+}
 
 const AI_PRESETS = [
   {
@@ -1240,15 +1283,41 @@ async function handleAiReply(tripId, triggerMessage) {
       }
     ];
 
+    const canTryVision = !isKnownTextOnlyModel(cfg.model);
     for (const m of recentMsgs) {
       if (m.senderType === 'system') continue;
       if (m.senderType === 'ai') {
         llmMessages.push({ role: 'assistant', content: m.content });
       } else {
-        llmMessages.push({
-          role: 'user',
-          content: `[${m.senderName}]: ${m.content}`
-        });
+        const imgs = m.meta && Array.isArray(m.meta.images) ? m.meta.images : [];
+        const baseText = m.content ? `[${m.senderName}]: ${m.content}` : `[${m.senderName}] 发送了 ${imgs.length} 张图片`;
+        if (imgs.length > 0 && m.id === triggerMessage.id) {
+          if (canTryVision) {
+            const parts = [{ type: 'text', text: baseText }];
+            let loaded = 0;
+            for (const imgUrl of imgs.slice(0, 4)) {
+              const dataUrl = loadUploadAsDataUrl(imgUrl);
+              if (dataUrl) {
+                parts.push({ type: 'image_url', image_url: { url: dataUrl } });
+                loaded++;
+              }
+            }
+            if (loaded > 0) {
+              llmMessages.push({ role: 'user', content: parts });
+              continue;
+            }
+          }
+          llmMessages.push({
+            role: 'user',
+            content: `${baseText}\n[附带了 ${imgs.length} 张图片；系统提示：当前模型 ${cfg.model} 不支持直接识图，请友好告知成员可以补充文字说明（如金额/酒店名），或由管理员在「AI配置」中更换支持视觉的模型如 qwen-vl-plus / gpt-4o / glm-4v-flash]`
+          });
+        } else {
+          const suffix = imgs.length > 0 ? ` [附带${imgs.length}张图片]` : '';
+          llmMessages.push({
+            role: 'user',
+            content: `${baseText}${suffix}`
+          });
+        }
       }
     }
 
@@ -1269,10 +1338,26 @@ async function handleAiReply(tripId, triggerMessage) {
 
     for (let round = 0; round < 5; round++) {
       let streamedAny = false;
-      const result = await streamChatCompletion(cfg, llmMessages, tools, (delta) => {
-        streamedAny = true;
-        sse.broadcast(tripId, 'ai_delta', { tempId, delta });
-      });
+      let result;
+      try {
+        result = await streamChatCompletion(cfg, llmMessages, tools, (delta) => {
+          streamedAny = true;
+          sse.broadcast(tripId, 'ai_delta', { tempId, delta });
+        });
+      } catch (err) {
+        // 如果未知自定义模型拒绝 image_url 多模态请求，自动降级为纯文本重发一次
+        const hasMultimodal = llmMessages.some((m) => Array.isArray(m.content));
+        if (hasMultimodal && !streamedAny && /400|422|image|vision|multimodal|content/i.test(String(err.message || ''))) {
+          const downgraded = flattenMultimodalMessages(llmMessages, cfg.model);
+          llmMessages.splice(0, llmMessages.length, ...downgraded);
+          result = await streamChatCompletion(cfg, llmMessages, tools, (delta) => {
+            streamedAny = true;
+            sse.broadcast(tripId, 'ai_delta', { tempId, delta });
+          });
+        } else {
+          throw err;
+        }
+      }
 
       if (result.toolCalls && result.toolCalls.length > 0) {
         llmMessages.push({
