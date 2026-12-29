@@ -149,12 +149,16 @@ async function handleApi(req, res, urlObj) {
     const saved = await db.getRawAiConfig(body.scope || 'global');
     const provider = String(body.searchProvider || saved.searchProvider || 'builtin').trim();
     const apiKey = String(body.searchApiKey || '').trim() || saved.searchApiKey;
+    if (!['builtin', 'off', 'none'].includes(provider) && !apiKey) {
+      return sendJson(res, 400, { ok: false, error: '请先输入对应的搜索 API Key' });
+    }
     const start = Date.now();
-    const result = await ai.runWebSearch('杭州西湖 酒店 价格', provider, apiKey, 3);
+    const result = await ai.runWebSearch('杭州西湖 酒店 价格', provider, apiKey, 5);
     return sendJson(res, 200, {
       ok: Boolean(result.ok),
       provider: result.provider || provider,
       count: Array.isArray(result.results) ? result.results.length : 0,
+      modalCardCount: Array.isArray(result.modalCards) ? result.modalCards.length : 0,
       sampleTitle: result.results && result.results[0] ? result.results[0].title : '',
       latencyMs: Date.now() - start,
       message: result.message || result.note || ''

@@ -297,7 +297,98 @@ function isSearchEnabled(cfg) {
   return Boolean(cfg && cfg.searchApiKey);
 }
 
-async function runWebSearch(query, provider, apiKey, limit = 6) {
+async function runBochaAiSearch(query, apiKey, limit = 8, include = '') {
+  const payload = {
+    query,
+    freshness: 'noLimit',
+    count: Math.min(Math.max(Number(limit) || 8, 1), 50),
+    answer: false,
+    stream: false
+  };
+  if (include) payload.include = include;
+
+  const res = await fetchWithTimeout(
+    'https://api.bocha.cn/v1/ai-search',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        Accept: '*/*'
+      },
+      body: JSON.stringify(payload)
+    },
+    14000
+  );
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || (data.code && Number(data.code) !== 200)) {
+    const errText = data.message || data.msg || `HTTP ${res.status}`;
+    throw new Error(`博查 AI Search 失败 (${data.code || res.status}): ${errText}`);
+  }
+
+  const messages = Array.isArray(data.messages) ? data.messages : [];
+  const results = [];
+  const modalCards = [];
+
+  for (const m of messages) {
+    if (!m || m.type !== 'source' || !m.content) continue;
+    let parsed = null;
+    try {
+      parsed = typeof m.content === 'string' ? JSON.parse(m.content) : m.content;
+    } catch (_) {
+      continue;
+    }
+    if (!parsed) continue;
+
+    if (m.content_type === 'webpage') {
+      const list = Array.isArray(parsed.value)
+        ? parsed.value
+        : parsed.url
+          ? [parsed]
+          : [];
+      for (const r of list) {
+        if (!r || !r.url) continue;
+        const summaryText = stripHtmlTags(r.summary || r.snippet || '').slice(0, 480);
+        results.push({
+          title: stripHtmlTags(r.name || ''),
+          url: r.url,
+          snippet: summaryText,
+          siteName: r.siteName || '',
+          datePublished: r.datePublished || '',
+          source: '博查 AI Search'
+        });
+      }
+      continue;
+    }
+
+    // 提取垂域结构化模态卡（天气、火车、汇率、百科等，非常适合出行问答）
+    if (!['image', 'video', 'text', 'douyin'].includes(m.content_type)) {
+      const cardList = Array.isArray(parsed) ? parsed : Array.isArray(parsed.value) ? parsed.value : [parsed];
+      for (const c of cardList.slice(0, 2)) {
+        if (!c || typeof c !== 'object') continue;
+        const text = stripHtmlTags(c.summary || c.snippet || '').slice(0, 600);
+        if (text) {
+          modalCards.push({
+            cardType: m.content_type,
+            title: stripHtmlTags(c.name || m.content_type),
+            url: c.url || '',
+            content: text
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    provider: 'bocha_ai',
+    results: results.slice(0, limit),
+    modalCards: modalCards.length > 0 ? modalCards : undefined
+  };
+}
+
+async function runWebSearch(query, provider, apiKey, limit = 6, options = {}) {
   const cleanQuery = String(query || '').trim();
   if (!cleanQuery) return { ok: false, message: '搜索词为空' };
 
@@ -308,6 +399,10 @@ async function runWebSearch(query, provider, apiKey, limit = 6) {
 
   if (effectiveProvider === 'off') {
     return { ok: false, message: '管理员已关闭联网搜索功能' };
+  }
+
+  if (effectiveProvider === 'bocha_ai') {
+    return runBochaAiSearch(cleanQuery, apiKey, limit, options.include || '');
   }
 
   if (effectiveProvider === 'tavily') {
@@ -333,26 +428,35 @@ async function runWebSearch(query, provider, apiKey, limit = 6) {
   }
 
   if (effectiveProvider === 'bocha') {
-    const res = await fetchWithTimeout('https://api.bochaai.com/v1/web-search', {
+    const payload = {
+      query: cleanQuery,
+      freshness: 'noLimit',
+      summary: true,
+      count: limit
+    };
+    if (options.include) payload.include = options.include;
+
+    const res = await fetchWithTimeout('https://api.bocha.cn/v1/web-search', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      body: JSON.stringify({
-        query: cleanQuery,
-        summary: true,
-        count: limit
-      })
+      body: JSON.stringify(payload)
     });
-    if (!res.ok) throw new Error(`博查搜索失败 (${res.status})`);
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || (data.code && Number(data.code) !== 200)) {
+      const errText = data.message || data.msg || `HTTP ${res.status}`;
+      throw new Error(`博查 Web Search 失败 (${data.code || res.status}): ${errText}`);
+    }
     const pages = (data.data && data.data.webPages && data.data.webPages.value) || [];
     const items = pages.map((r) => ({
-      title: r.name,
+      title: stripHtmlTags(r.name || ''),
       url: r.url,
-      snippet: String(r.summary || r.snippet || '').slice(0, 340),
-      source: '博查搜索'
+      snippet: stripHtmlTags(r.summary || r.snippet || '').slice(0, 420),
+      siteName: r.siteName || '',
+      datePublished: r.datePublished || '',
+      source: '博查 Web Search'
     }));
     return { ok: true, provider: 'bocha', results: items };
   }
@@ -844,9 +948,13 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
 
     const q1 = [destination, keyword, budget, '酒店 价格 预订 携程 美团'].filter(Boolean).join(' ');
     const q2 = [destination, keyword, '酒店推荐 多少钱一晚 位置 评价'].filter(Boolean).join(' ');
+    const isBocha = cfg.searchProvider === 'bocha_ai' || cfg.searchProvider === 'bocha';
+    const hotelDomains = isBocha
+      ? 'ctrip.com|meituan.com|qunar.com|dianping.com|booking.com|fliggy.com'
+      : '';
     const [r1, r2] = await Promise.allSettled([
-      runWebSearch(q1, cfg.searchProvider, cfg.searchApiKey, 5),
-      runWebSearch(q2, cfg.searchProvider, cfg.searchApiKey, 5)
+      runWebSearch(q1, cfg.searchProvider, cfg.searchApiKey, 6, hotelDomains ? { include: hotelDomains } : {}),
+      runWebSearch(q2, cfg.searchProvider, cfg.searchApiKey, 6)
     ]);
 
     const merged = [];
