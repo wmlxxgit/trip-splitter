@@ -197,9 +197,15 @@
     }
   }
 
-  // ---------- 轻量安全 Markdown 渲染（支持标题/粗体/列表/表格/链接） ----------
+  // ---------- 轻量安全 Markdown 渲染（支持标题/粗体/列表/表格/图片/链接） ----------
   function renderInlineMd(rawText) {
     let text = escapeHtml(rawText);
+    // ![alt](https://...) 图片（须在普通链接前匹配）
+    text = text.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, (_, alt, url) => {
+      const safe = sanitizeHttpUrl(url.replace(/&amp;/g, '&'));
+      if (!safe) return '';
+      return `<img class="md-img" src="${escapeHtml(safe)}" data-lightbox-src="${escapeHtml(safe)}" alt="${alt || '配图'}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`;
+    });
     // [title](https://...)
     text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => {
       const safe = sanitizeHttpUrl(url.replace(/&amp;/g, '&'));
@@ -843,6 +849,37 @@
             <div class="hotel-disclaimer">提示：各平台实时房态与会员券价动态波动，点击上方按钮可一键直达美团/携程/去哪儿核对当下实价。</div>
           </div>`;
       }
+
+      if (card.type === 'gallery' && Array.isArray(card.images) && card.images.length > 0) {
+        const itemsHtml = card.images
+          .map((img) => {
+            const thumb = sanitizeHttpUrl(img.thumbUrl || img.url);
+            const full = sanitizeHttpUrl(img.url || img.thumbUrl);
+            if (!thumb && !full) return '';
+            const primary = thumb || full;
+            const fallback = full && full !== primary ? full : '';
+            const onErr = fallback
+              ? `if(!this.dataset.tried){this.dataset.tried='1';this.src='${escapeHtml(fallback)}';}else{this.closest('.gallery-item').style.display='none';}`
+              : `this.closest('.gallery-item').style.display='none';`;
+            return `
+              <div class="gallery-item" data-lightbox-src="${escapeHtml(full || primary)}" title="${escapeHtml(img.title || '点击查看大图')}">
+                <img src="${escapeHtml(primary)}" alt="${escapeHtml(img.title || '实景配图')}" loading="lazy" referrerpolicy="no-referrer" onerror="${onErr}" />
+                ${img.title ? `<div class="gallery-caption">${escapeHtml(img.title)}</div>` : ''}
+              </div>`;
+          })
+          .filter(Boolean)
+          .join('');
+
+        if (!itemsHtml) return '';
+        return `
+          <div class="action-card action-card-gallery">
+            <div class="action-card-head" style="margin-bottom:2px;">
+              <span class="action-card-tag" style="background:#f5f3ff;color:#6d28d9;">🖼 实景参考配图${card.topic ? ' · ' + escapeHtml(card.topic) : ''}</span>
+              <span class="pane-hint">点击放大</span>
+            </div>
+            <div class="gallery-grid">${itemsHtml}</div>
+          </div>`;
+      }
       return '';
     });
 
@@ -852,6 +889,7 @@
   function buildAiPreviewText(content) {
     const plain = String(content || '')
       .replace(/```[\s\S]*?```/g, ' [代码] ')
+      .replace(/!\[([^\]]*)\]\((https?:\/\/[^)]+)\)/g, ' [图片] ')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
       .replace(/[#>*_`~|]+/g, ' ')
       .replace(/\s+/g, ' ')
@@ -869,6 +907,7 @@
       else if (c.type === 'settlement') labels.push('🧾 结算单');
       else if (c.type === 'itinerary') labels.push('📋 行程攻略');
       else if (c.type === 'hotels') labels.push('🏨 酒店比价');
+      else if (c.type === 'gallery') labels.push('🖼 实景配图');
     });
     const unique = [...new Set(labels)];
     if (unique.length === 0) return '';

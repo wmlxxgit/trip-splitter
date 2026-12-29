@@ -24,7 +24,7 @@ function loadUploadAsDataUrl(urlPath) {
 
 function isKnownTextOnlyModel(model) {
   const m = String(model || '').toLowerCase();
-  return /^deepseek-(chat|reasoner|coder)/.test(m);
+  return /^deepseek-(chat|reasoner|coder|v4-pro)/.test(m);
 }
 
 function flattenMultimodalMessages(messages, modelName) {
@@ -50,36 +50,36 @@ const AI_PRESETS = [
     id: 'deepseek',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
-    models: ['deepseek-chat', 'deepseek-reasoner']
+    defaultModel: 'deepseek-flash',
+    models: ['deepseek-flash', 'deepseek-v4-pro']
   },
   {
     id: 'qwen',
     label: '通义千问（阿里云百炼）',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen-plus',
-    models: ['qwen-plus', 'qwen-turbo', 'qwen-max']
+    defaultModel: 'qwen3-vl-plus',
+    models: ['qwen3-vl-plus', 'qwen-vl-plus', 'qwen-vl-max', 'qwen-plus']
   },
   {
     id: 'kimi',
     label: 'Kimi（月之暗面）',
     baseUrl: 'https://api.moonshot.cn/v1',
-    defaultModel: 'moonshot-v1-8k',
-    models: ['moonshot-v1-8k', 'moonshot-v1-32k']
+    defaultModel: 'moonshot-v1-8k-vision-preview',
+    models: ['moonshot-v1-8k-vision-preview', 'moonshot-v1-32k']
   },
   {
     id: 'zhipu',
     label: '智谱 GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    defaultModel: 'glm-4-flash',
-    models: ['glm-4-flash', 'glm-4-plus']
+    defaultModel: 'glm-4v-plus',
+    models: ['glm-4v-plus', 'glm-4v-flash', 'glm-4-flash']
   },
   {
     id: 'doubao',
     label: '火山豆包（方舟）',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    defaultModel: 'doubao-1-5-pro-32k-250115',
-    models: ['doubao-1-5-pro-32k-250115']
+    defaultModel: 'doubao-seed-1-6',
+    models: ['doubao-seed-1-6', 'doubao-seed-1-6-flash']
   },
   {
     id: 'openai',
@@ -340,6 +340,43 @@ function isSearchEnabled(cfg) {
   return Boolean(cfg && cfg.searchApiKey);
 }
 
+function normalizeSearchImage(item) {
+  if (!item || typeof item !== 'object') return null;
+  const contentUrl = String(item.contentUrl || item.url || '').trim();
+  const thumbUrl = String(item.thumbnailUrl || item.thumbUrl || '').trim();
+  const primary = /^https?:\/\//i.test(contentUrl) ? contentUrl : /^https?:\/\//i.test(thumbUrl) ? thumbUrl : '';
+  if (!primary) return null;
+  // 跳过过小的图标/表情/追踪像素
+  const w = Number(item.width || 0);
+  const h = Number(item.height || 0);
+  if ((w > 0 && w < 120) || (h > 0 && h < 90)) return null;
+  return {
+    title: stripHtmlTags(item.name || item.title || '').slice(0, 48),
+    url: primary,
+    thumbUrl: /^https?:\/\//i.test(thumbUrl) ? thumbUrl : primary,
+    hostPageUrl: /^https?:\/\//i.test(String(item.hostPageUrl || '')) ? item.hostPageUrl : ''
+  };
+}
+
+function appendGalleryImages(cards, newImages, topic = '') {
+  if (!Array.isArray(newImages) || newImages.length === 0) return;
+  let galleryCard = cards.find((c) => c.type === 'gallery');
+  if (!galleryCard) {
+    galleryCard = { type: 'gallery', topic: String(topic || '').slice(0, 40), images: [] };
+    cards.push(galleryCard);
+  }
+  const seen = new Set(galleryCard.images.map((i) => i.url.toLowerCase()));
+  for (const img of newImages) {
+    if (galleryCard.images.length >= 6) break;
+    if (!img || !img.url) continue;
+    const key = img.url.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      galleryCard.images.push(img);
+    }
+  }
+}
+
 async function runBochaAiSearch(query, apiKey, limit = 8, include = '') {
   const payload = {
     query,
@@ -372,6 +409,7 @@ async function runBochaAiSearch(query, apiKey, limit = 8, include = '') {
 
   const messages = Array.isArray(data.messages) ? data.messages : [];
   const results = [];
+  const images = [];
   const modalCards = [];
 
   for (const m of messages) {
@@ -405,8 +443,22 @@ async function runBochaAiSearch(query, apiKey, limit = 8, include = '') {
       continue;
     }
 
+    if (m.content_type === 'image') {
+      const list = Array.isArray(parsed.value)
+        ? parsed.value
+        : Array.isArray(parsed)
+          ? parsed
+          : [parsed];
+      for (const item of list) {
+        if (images.length >= 8) break;
+        const norm = normalizeSearchImage(item);
+        if (norm) images.push(norm);
+      }
+      continue;
+    }
+
     // 提取垂域结构化模态卡（天气、火车、汇率、百科等，非常适合出行问答）
-    if (!['image', 'video', 'text', 'douyin'].includes(m.content_type)) {
+    if (!['video', 'text', 'douyin'].includes(m.content_type)) {
       const cardList = Array.isArray(parsed) ? parsed : Array.isArray(parsed.value) ? parsed.value : [parsed];
       for (const c of cardList.slice(0, 2)) {
         if (!c || typeof c !== 'object') continue;
@@ -427,6 +479,7 @@ async function runBochaAiSearch(query, apiKey, limit = 8, include = '') {
     ok: true,
     provider: 'bocha_ai',
     results: results.slice(0, limit),
+    images: images.length > 0 ? images : undefined,
     modalCards: modalCards.length > 0 ? modalCards : undefined
   };
 }
@@ -493,6 +546,7 @@ async function runWebSearch(query, provider, apiKey, limit = 6, options = {}) {
       throw new Error(`博查 Web Search 失败 (${data.code || res.status}): ${errText}`);
     }
     const pages = (data.data && data.data.webPages && data.data.webPages.value) || [];
+    const imgPages = (data.data && data.data.images && data.data.images.value) || [];
     const items = pages.map((r) => ({
       title: stripHtmlTags(r.name || ''),
       url: r.url,
@@ -501,7 +555,13 @@ async function runWebSearch(query, provider, apiKey, limit = 6, options = {}) {
       datePublished: r.datePublished || '',
       source: '博查 Web Search'
     }));
-    return { ok: true, provider: 'bocha', results: items };
+    const images = imgPages.slice(0, 8).map(normalizeSearchImage).filter(Boolean);
+    return {
+      ok: true,
+      provider: 'bocha',
+      results: items,
+      images: images.length > 0 ? images : undefined
+    };
   }
 
   if (effectiveProvider === 'serpapi') {
@@ -938,7 +998,11 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
   }
 
   if (toolName === 'web_search') {
-    return runWebSearch(args.query, cfg.searchProvider, cfg.searchApiKey, 6);
+    const res = await runWebSearch(args.query, cfg.searchProvider, cfg.searchApiKey, 6);
+    if (res && Array.isArray(res.images) && res.images.length > 0) {
+      appendGalleryImages(cards, res.images, args.query);
+    }
+    return res;
   }
 
   if (toolName === 'fetch_webpage') {
@@ -1001,17 +1065,26 @@ async function executeToolCall(tripId, toolName, rawArgs, triggerSenderName, cfg
     ]);
 
     const merged = [];
+    const mergedImgs = [];
     const seen = new Set();
     for (const r of [r1, r2]) {
-      if (r.status === 'fulfilled' && r.value && Array.isArray(r.value.results)) {
-        for (const item of r.value.results) {
-          const key = String(item.url || '').toLowerCase();
-          if (key && !seen.has(key)) {
-            seen.add(key);
-            merged.push(item);
+      if (r.status === 'fulfilled' && r.value) {
+        if (Array.isArray(r.value.results)) {
+          for (const item of r.value.results) {
+            const key = String(item.url || '').toLowerCase();
+            if (key && !seen.has(key)) {
+              seen.add(key);
+              merged.push(item);
+            }
           }
         }
+        if (Array.isArray(r.value.images)) {
+          mergedImgs.push(...r.value.images);
+        }
       }
+    }
+    if (mergedImgs.length > 0) {
+      appendGalleryImages(cards, mergedImgs, `${destination}${keyword ? ' ' + keyword : ''} 酒店实景`);
     }
 
     // 先挂一个目的地多平台比价保底卡片（若 AI 随后调用 show_hotel_cards 会自动替换为具体酒店卡片）
